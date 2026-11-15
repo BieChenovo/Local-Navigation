@@ -1,0 +1,11 @@
+fsm:
+  waypoint_num: 3
+  waypoint0_x: 0.303557
+  waypoint0_y: 0.222427
+  waypoint0_z: -0.030647
+  waypoint1_x: 0.303587
+  waypoint1_y: 0.222837
+  waypoint1_z: -0.030985
+  waypoint2_x: -0.942995
+  waypoint2_y: 0.706661
+  waypoint2_z: -0.072829

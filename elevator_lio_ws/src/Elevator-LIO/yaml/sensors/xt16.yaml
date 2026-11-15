@@ -1,0 +1,22 @@
+# XT32 parser template. Replace topics and extrinsics with the values
+# calibrated for the actual sensor installation before use.
+lidar_type: 4 # Livox = 1, Ouster = 2, Velodyne = 3, XT32 = 4
+
+offset:
+  imu_t_lidar: [0.221808, 0.046105, 0.102486]
+  imu_R_lidar:
+    - [ 0.021430, -0.999750, -0.006150]
+    - [ 0.999710,  0.021440, -0.011010]
+    - [ 0.011140, -0.005910,  0.999920]
+
+  lidar_t_body: [-0.051919, 0.196025, -0.143075]
+  lidar_R_body:
+    - [ 0.021430,  0.999710,  0.011140]
+    - [-0.999750,  0.021440, -0.005910]
+    - [-0.006150, -0.011010,  0.999920]
+topic_sub:
+  lidar_topic_name: "/lidar_points"
+  imu_topic_name: "/go2/imu"
+  #imu_topic_name: "/lidar_imu"
+  wheel_topic_name: "/wheel_info"
+  elevator_flag_topic_name: "/LIO/set_elevator_flag"

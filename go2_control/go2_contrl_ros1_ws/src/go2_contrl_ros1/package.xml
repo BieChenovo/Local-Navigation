@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>go2_contrl_ros1</name>
+  <version>0.1.0</version>
+  <description>Relay ROS1 cmd_vel to Unitree Go2 via unitree_sdk2 SportClient</description>
+  <maintainer email="you@example.com">you</maintainer>
+  <license>BSD-3-Clause</license>
+
+  <buildtool_depend>catkin</buildtool_depend>
+  <depend>roscpp</depend>
+  <depend>geometry_msgs</depend>
+  <depend>std_srvs</depend>
+</package>

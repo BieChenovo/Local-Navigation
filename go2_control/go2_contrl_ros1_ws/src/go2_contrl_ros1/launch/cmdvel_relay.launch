@@ -1,0 +1,22 @@
+<launch>
+  <!-- 安全限幅：第一次测试请保持默认小值 -->
+  <arg name="max_vx" default="0.6"/>
+  <arg name="max_vy" default="0.4"/>
+  <arg name="max_vyaw" default="0.8"/>
+  <!-- cmd_vel 断流多久后自动停机；move_base 一般 20Hz 发布，0.5s 足够 -->
+  <arg name="cmd_timeout" default="2"/>
+  <!-- 绑定机器人内网网卡（同 imu.yaml 的 eth10） -->
+  <arg name="network_interface" default="eth10"/>
+  <!-- SportClient 下发频率 -->
+  <arg name="pub_rate" default="100.0"/>
+
+  <node pkg="go2_contrl_ros1" type="cmdvel_relay" name="go2_contrl" output="screen">
+    <remap from="cmd_vel" to="/cmd_vel"/>
+    <param name="max_vx" value="$(arg max_vx)"/>
+    <param name="max_vy" value="$(arg max_vy)"/>
+    <param name="max_vyaw" value="$(arg max_vyaw)"/>
+    <param name="cmd_timeout" value="$(arg cmd_timeout)"/>
+    <param name="pub_rate" value="$(arg pub_rate)"/>
+    <param name="network_interface" value="$(arg network_interface)"/>
+  </node>
+</launch>

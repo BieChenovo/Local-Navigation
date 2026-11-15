@@ -1,0 +1,14 @@
+<launch>
+  <!-- Planning only: never starts a driver, velocity controller or SDK guard. -->
+  <arg name="need_extrinsic" default="true"/>
+  <include file="$(find scan_planner)/launch/run.launch">
+    <arg name="is_real_world" value="true"/>
+    <arg name="sensor_type" value="lidar"/>
+    <arg name="cloud_is_world" value="true"/>
+    <arg name="navi_mode" value="3"/>
+    <arg name="controller_mode" value="none"/>
+  </include>
+  <param name="/scan_planner_node/grid_map/need_extrinsic" value="$(arg need_extrinsic)" type="bool"/>
+  <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_translation">[0.221808, 0.046105, 0.102486]</rosparam>
+  <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_rotation">[0.021430, -0.999750, -0.006150, 0.999710, 0.021440, -0.011010, 0.011140, -0.005910, 0.999920]</rosparam>
+</launch>

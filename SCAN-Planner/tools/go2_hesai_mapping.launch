@@ -1,0 +1,45 @@
+<launch>
+  <!-- Reuse an already-running Hesai + IMU + LIO pipeline when false. -->
+  <arg name="start_inputs" default="true"/>
+  <!-- Robot model and odometry markers; Foxglove/RViz have separate switches. -->
+  <arg name="visualization" default="true"/>
+  <arg name="rviz" default="false"/>
+  <arg name="navi_mode" default="3"/>
+  <arg name="foxglove" default="false"/>
+  <arg name="max_vel" default="0.75"/>
+  <!-- Display clipping only; does not change fusion or collision checking. -->
+  <arg name="vis_height" default="0.3"/>
+  <group if="$(arg start_inputs)">
+    <node pkg="hesai_ros_driver" type="hesai_ros_driver_node" name="hesai_ros_driver_node" output="screen" required="true">
+      <param name="config_path" value="/home/unitree/drivers/hesai_ros1_ws/src/HesaiLidar_ROS_2.0/config/config.yaml"/>
+    </node>
+    <node pkg="go2_imu_driver" type="go2_imu_driver_cpp" name="go2_imu_driver_cpp" output="screen" required="true">
+      <rosparam command="load" file="/home/unitree/drivers/go2_imu_ros1_ws/src/go2_imu_driver/config/imu.yaml"/>
+    </node>
+    <node pkg="lio" type="lio" name="lio" output="screen" required="true">
+      <param name="config_path" value="root_config.yaml"/>
+    </node>
+  </group>
+  <include file="$(find scan_planner)/launch/run.launch">
+    <arg name="is_real_world" value="true"/>
+    <arg name="sensor_type" value="lidar"/>
+    <arg name="cloud_is_world" value="true"/>
+    <arg name="navi_mode" value="$(arg navi_mode)"/>
+    <arg name="controller_mode" value="none"/>
+    <arg name="visualization" value="$(arg visualization)"/>
+    <arg name="max_vel" value="$(arg max_vel)"/>
+  </include>
+  <param name="/scan_planner_node/grid_map/vis_height" value="$(arg vis_height)" type="double"/>
+  <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_translation">[0.221808, 0.046105, 0.102486]</rosparam>
+  <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_rotation">[0.021430, -0.999750, -0.006150, 0.999710, 0.021440, -0.011010, 0.011140, -0.005910, 0.999920]</rosparam>
+  <include if="$(arg rviz)" file="$(find scan_planner)/launch/rviz.launch"/>
+  <node if="$(arg foxglove)" pkg="scan_planner" type="foxglove_preview.py" name="foxglove_preview" output="screen"/>
+  <include if="$(arg foxglove)" file="$(find foxglove_bridge)/launch/foxglove_bridge.launch">
+    <arg name="address" value="100.124.246.122"/>
+    <arg name="port" value="8765"/>
+    <arg name="capabilities" value="[connectionGraph,clientPublish]"/>
+    <arg name="client_topic_whitelist" value="['^/scan_navigation/goal$', '^/move_base_simple/goal$', '^/clicked_point$', '^/initialpose$', '^/initial_path$']"/>
+    <arg name="topic_whitelist" value="['^/foxglove/.*$', '^/tf$', '^/tf_static$', '^/scan_planner_node/(goal_point|optimal_list|global_list|a_star_list|self_inflation)$', '^/LIO/odom_vehicle$', '^/move_base_simple/goal$', '^/scan_navigation/goal$']"/>
+    <arg name="num_threads" value="2"/>
+  </include>
+</launch>

@@ -1,0 +1,21 @@
+# Per-device generated artifacts; keep yaml/runtime configuration tracked.
+**/build/
+**/devel/
+**/install/
+**/.catkin_tools/
+**/.venv/
+**/__pycache__/
+**/PCD/
+**/temp/
+/SCAN-Planner/runtime/
+/SCAN-Planner/validation/
+/elevator_lio_ws/runtime/
+*.bag
+*.pcd
+*.tum
+*.log
+*.pyc
+.DS_Store
+
+# Package build metadata is source, even where an upstream ignore uses *.txt.
+!**/CMakeLists.txt

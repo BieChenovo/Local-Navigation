@@ -1,0 +1,17 @@
+# ROS1 build files
+**/build/
+**/devel/
+**/logs/
+
+# ROS2 build files
+**/install/
+**/log/
+
+# OS / Editor temporary files
+.DS_Store
+*.swp
+*~
+sdk/
+third_party/
+__pycache__/
+*.pyc

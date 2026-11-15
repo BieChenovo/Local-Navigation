@@ -1,0 +1,47 @@
+<launch>
+  <arg name="start_mapping" default="true"/>
+  <arg name="enable_motion" default="true"/>
+  <arg name="check_goal_height" default="true"/>
+  <arg name="goal_wait_timeout" default="30.0"/>
+  <arg name="odom_max_age" default="1.0"/>
+  <arg name="cloud_max_age" default="1.0"/>
+  <arg name="odom_warn_age" default="0.35"/>
+  <arg name="max_goal_xy" default="3.0"/>
+  <arg name="max_goal_distance" default="3.5"/>
+  <arg name="max_trial_displacement" default="3.7"/>
+  <arg name="velocity_topic" value="$(eval '/scan_navigation/cmd_vel' if arg('enable_motion') else '/scan_navigation/shadow_cmd_vel')"/>
+  <arg name="max_vx" default="0.5"/>
+  <arg name="max_vy" default="0.4"/>
+  <arg name="max_vyaw" default="0.8"/>
+  <include if="$(arg start_mapping)" file="/home/unitree/yichenwang/SCAN-Planner/tools/go2_hesai_mapping.launch">
+    <arg name="navi_mode" value="3"/>
+    <arg name="foxglove" value="true"/>
+    <arg name="rviz" value="false"/>
+    <arg name="max_vel" value="$(arg max_vx)"/>
+  </include>
+  <node pkg="scan_planner" type="closed_loop_controller" name="closed_loop_controller" output="screen" required="true">
+    <remap from="planning/bspline" to="/scan_navigation/accepted_bspline"/>
+    <remap from="planning/go2_execution_frozen" to="/scan_navigation/controller_frozen"/>
+    <remap from="cmd_vel" to="$(arg velocity_topic)"/>
+    <param name="max_vx" value="$(arg max_vx)"/>
+    <param name="max_vy" value="$(arg max_vy)"/>
+    <param name="max_vyaw" value="$(arg max_vyaw)"/>
+    <param name="heading_error_threshold" value="0.35"/>
+    <param name="require_enable" value="true" type="bool"/>
+  </node>
+  <node pkg="scan_planner" type="go2_nav_guard.py" name="go2_nav_guard" output="screen" required="$(arg enable_motion)">
+    <param name="enable_motion" value="$(arg enable_motion)" type="bool"/>
+    <param name="check_goal_height" value="$(arg check_goal_height)" type="bool"/>
+    <param name="goal_wait_timeout" value="$(arg goal_wait_timeout)" type="double"/>
+    <param name="odom_max_age" value="$(arg odom_max_age)" type="double"/>
+    <param name="cloud_max_age" value="$(arg cloud_max_age)" type="double"/>
+    <param name="odom_warn_age" value="$(arg odom_warn_age)" type="double"/>
+    <param name="max_goal_xy" value="$(arg max_goal_xy)" type="double"/>
+    <param name="max_goal_distance" value="$(arg max_goal_distance)" type="double"/>
+    <param name="max_trial_displacement" value="$(arg max_trial_displacement)" type="double"/>
+    <remap from="/scan_navigation/cmd_vel" to="$(arg velocity_topic)"/>
+    <param name="max_vx" value="$(arg max_vx)"/>
+    <param name="max_vy" value="$(arg max_vy)"/>
+    <param name="max_vyaw" value="$(arg max_vyaw)"/>
+  </node>
+</launch>
