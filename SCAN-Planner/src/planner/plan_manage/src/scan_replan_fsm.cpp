@@ -97,6 +97,7 @@ namespace scan_planner
     go2_execution_frozen_sub_ = nh.subscribe("/planning/go2_execution_frozen", 10, &SCANReplanFSM::go2ExecutionFrozenCallback, this);
 
     bspline_pub_ = nh.advertise<scan_planner::Bspline>("/planning/bspline", 10);
+    guarded_plan_pub_ = nh.advertise<scan_planner::GuardedPlan>("/scan_navigation/plan", 10);
     data_disp_pub_ = nh.advertise<scan_planner::DataDisp>("/planning/data_display", 100);
     self_inflation_pub_ = nh.advertise<visualization_msgs::Marker>("self_inflation", 10, true);
 
@@ -354,8 +355,10 @@ namespace scan_planner
     return false;
   }
 
-  void SCANReplanFSM::pathCallback(const nav_msgs::PathConstPtr &msg)
+  void SCANReplanFSM::pathCallback(const ros::MessageEvent<nav_msgs::Path const> &event)
   {
+    const auto msg = event.getMessage();
+    const bool guarded = event.getPublisherName() == "/go2_nav_guard";
     if (!msg || msg->poses.empty())
     {
       ROS_WARN_THROTTLE(1.0, "[pathCallback] Received empty /initial_path, ignore.");
@@ -375,7 +378,8 @@ namespace scan_planner
 
     std::vector<Eigen::Vector3d> waypoints;
     waypoints.reserve(msg->poses.size());
-    constexpr double min_dist = 0.5;
+    // Guard has already validated the separation of each requested via point.
+    const double min_dist = guarded ? 1e-6 : 0.5;
     Eigen::Vector3d last_wp;
     bool first = true;
 
@@ -397,12 +401,22 @@ namespace scan_planner
     if ((waypoints.back() - end_pt_).norm() > 1e-6)
       waypoints.push_back(end_pt_);
 
+    guarded_request_stamp_ = ros::Time(0);
     bool success = planGlobalTrajByWaypoints(waypoints);
 
     if (success)
     {
       /*** FSM ***/
-      if (exec_state_ == WAIT_TARGET)
+      if (guarded)
+      {
+        // A new guarded request is issued only with tracking disabled. Never
+        // continue a previous, possibly frozen spline. Preserve the ID counter.
+        guarded_request_stamp_ = msg->header.stamp;
+        planner_manager_->local_data_.start_time_ = ros::Time(0);
+        replan_fail_count_ = 0;
+        changeFSMExecState(GEN_NEW_TRAJ, "GUARD");
+      }
+      else if (exec_state_ == WAIT_TARGET)
       {
         changeFSMExecState(GEN_NEW_TRAJ, "TRIG");
       }
@@ -894,13 +908,35 @@ namespace scan_planner
     }
   }
 
+  void SCANReplanFSM::publishGuardedPlan(const scan_planner::Bspline &spline, bool emergency)
+  {
+    if (guarded_request_stamp_.isZero()) return;
+    scan_planner::GuardedPlan plan;
+    plan.request_stamp = guarded_request_stamp_;
+    plan.emergency = emergency;
+    plan.final_segment = final_segment_ && !emergency;
+    plan.final_target.x = end_pt_.x();
+    plan.final_target.y = end_pt_.y();
+    plan.final_target.z = end_pt_.z();
+    if (!emergency)
+    {
+      plan.local_target.x = local_target_pt_.x();
+      plan.local_target.y = local_target_pt_.y();
+      plan.local_target.z = local_target_pt_.z();
+    }
+    plan.spline = spline;
+    guarded_plan_pub_.publish(plan);
+  }
+
   bool SCANReplanFSM::callReboundReplan(bool flag_use_poly_init, bool flag_randomPolyTraj)
   {
 
     getLocalTarget();
 
     bool plan_success =
-        planner_manager_->reboundReplan(start_pt_, start_vel_, start_acc_, local_target_pt_, local_target_vel_, (have_new_target_ || flag_use_poly_init), flag_randomPolyTraj);
+        planner_manager_->reboundReplan(start_pt_, start_vel_, start_acc_, local_target_pt_, local_target_vel_,
+                                        have_new_target_ || flag_use_poly_init, flag_randomPolyTraj,
+                                        !guarded_request_stamp_.isZero() && !final_segment_);
     have_new_target_ = false;
 
     cout << "final_plan_success=" << plan_success << endl;
@@ -935,6 +971,7 @@ namespace scan_planner
       }
 
       bspline_pub_.publish(bspline);
+      publishGuardedPlan(bspline, false);
 
       visualization_->displayOptimalTraj(info->position_traj_, 0);
     }
@@ -974,6 +1011,7 @@ namespace scan_planner
     }
 
     bspline_pub_.publish(bspline);
+    publishGuardedPlan(bspline, true);
 
     return true;
   }
@@ -1069,6 +1107,7 @@ namespace scan_planner
       }
     }
 
+    final_segment_ = target_t >= duration && (end_pt_ - local_target_pt_).norm() < 1e-6;
     if ((end_pt_ - local_target_pt_).norm() < (max_vel * max_vel) / (2 * max_acc))
     {
       // local_target_vel_ = (end_pt_ - init_pt_).normalized() * planner_manager_->pp_.max_vel_ * (( end_pt_ - local_target_pt_ ).norm() / ((planner_manager_->pp_.max_vel_*planner_manager_->pp_.max_vel_)/(2*planner_manager_->pp_.max_acc_)));

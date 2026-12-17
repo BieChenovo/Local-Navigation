@@ -38,8 +38,8 @@
     <arg name="address" value="100.124.246.122"/>
     <arg name="port" value="8765"/>
     <arg name="capabilities" value="[connectionGraph,clientPublish]"/>
-    <arg name="client_topic_whitelist" value="['^/scan_navigation/goal$', '^/move_base_simple/goal$', '^/clicked_point$', '^/initialpose$', '^/initial_path$']"/>
-    <arg name="topic_whitelist" value="['^/foxglove/.*$', '^/tf$', '^/tf_static$', '^/scan_planner_node/(goal_point|optimal_list|global_list|a_star_list|self_inflation)$', '^/LIO/odom_vehicle$', '^/move_base_simple/goal$', '^/scan_navigation/goal$']"/>
+    <arg name="client_topic_whitelist" value="['^/scan_navigation/(goal|waypoints)$', '^/move_base_simple/goal$', '^/clicked_point$', '^/initialpose$', '^/initial_path$']"/>
+    <arg name="topic_whitelist" value="['^/foxglove/.*$', '^/tf$', '^/tf_static$', '^/scan_planner_node/(goal_point|optimal_list|global_list|a_star_list|self_inflation)$', '^/LIO/odom_vehicle$', '^/move_base_simple/goal$', '^/scan_navigation/(goal|waypoints|status)$']"/>
     <arg name="num_threads" value="2"/>
   </include>
 </launch>

@@ -6,9 +6,11 @@
   <arg name="odom_max_age" default="1.0"/>
   <arg name="cloud_max_age" default="1.0"/>
   <arg name="odom_warn_age" default="0.35"/>
-  <arg name="max_goal_xy" default="3.0"/>
-  <arg name="max_goal_distance" default="3.5"/>
-  <arg name="max_trial_displacement" default="3.7"/>
+  <!-- Zero disables only fixed caps. The route-relative displacement check
+       and SCAN's local planning horizon still apply. -->
+  <arg name="max_goal_xy" default="0.0"/>
+  <arg name="max_goal_distance" default="0.0"/>
+  <arg name="max_trial_displacement" default="0.0"/>
   <arg name="velocity_topic" value="$(eval '/scan_navigation/cmd_vel' if arg('enable_motion') else '/scan_navigation/shadow_cmd_vel')"/>
   <arg name="max_vx" default="0.5"/>
   <arg name="max_vy" default="0.4"/>

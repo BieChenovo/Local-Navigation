@@ -1,5 +1,6 @@
 // #include <fstream>
 #include <plan_manage/planner_manager.h>
+#include <cmath>
 #include <thread>
 
 namespace scan_planner
@@ -76,7 +77,8 @@ namespace scan_planner
 
   bool SCANPlannerManager::reboundReplan(Eigen::Vector3d start_pt, Eigen::Vector3d start_vel,
                                         Eigen::Vector3d start_acc, Eigen::Vector3d local_target_pt,
-                                        Eigen::Vector3d local_target_vel, bool flag_polyInit, bool flag_randomPolyTraj)
+                                        Eigen::Vector3d local_target_vel, bool flag_polyInit, bool flag_randomPolyTraj,
+                                        bool sample_local_endpoint)
   {
 
     static int count = 0;
@@ -143,11 +145,19 @@ namespace scan_planner
         do
         {
           ts /= 1.5;
+          // A rolling goal can have nonzero exit velocity. Keep uniform sampling
+          // but land exactly on its endpoint instead of stopping one step short.
+          const int intervals = sample_local_endpoint ? std::max(6, int(std::ceil(time / ts))) : 0;
+          if (sample_local_endpoint)
+            ts = time / intervals;
           point_set.clear();
           flag_too_far = false;
           Eigen::Vector3d last_pt = gl_traj.evaluate(0);
-          for (t = 0; t < time; t += ts)
+          t = 0.;
+          for (int i = 0; sample_local_endpoint ? i <= intervals : t < time; ++i, t += ts)
           {
+            if (sample_local_endpoint && i == intervals)
+              t = time;
             Eigen::Vector3d pt = gl_traj.evaluate(t);
             if ((last_pt - pt).norm() > pp_.ctrl_pt_dist * 1.5)
             {
@@ -158,7 +168,7 @@ namespace scan_planner
             point_set.push_back(pt);
           }
         } while (flag_too_far || point_set.size() < 7); // To make sure the initial path has enough points.
-        t -= ts;
+        t = sample_local_endpoint ? time : t - ts;
         start_end_derivatives.push_back(gl_traj.evaluateVel(0));
         start_end_derivatives.push_back(local_target_vel);
         start_end_derivatives.push_back(gl_traj.evaluateAcc(0));

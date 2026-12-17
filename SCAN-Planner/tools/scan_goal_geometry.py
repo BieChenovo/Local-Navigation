@@ -14,18 +14,22 @@ def distance(a, b):
 
 
 def goal_reference(start_body, goal, body_height, height_reference, max_distance):
+    """Use None for rolling navigation. Static checks pass an explicit local radius."""
     start, goal = xyz(start_body), xyz(goal)
     if not math.isfinite(body_height) or body_height <= 0:
         raise ValueError('Invalid planner body_height')
-    if not math.isfinite(max_distance) or max_distance <= 0:
+    if max_distance is not None and (not math.isfinite(max_distance) or max_distance <= 0):
         raise ValueError('Invalid local trial range')
     if height_reference not in ('ground', 'body'):
         raise ValueError('Goal height must be ground or body')
     target_body = list(goal)
     if height_reference == 'ground':
         target_body[2] += body_height
-    length = distance(start, target_body)
-    if not .15 <= length <= max_distance:
+    length = math.dist(start, target_body)
+    # SCAN uses Eigen's squared norm when interpolating the reference.
+    if not math.isfinite(length * length) or length < .15:
+        raise ValueError('Goal distance must be at least 0.15m with a finite squared norm')
+    if max_distance is not None and length > max_distance:
         raise ValueError('Goal distance %.3fm outside local trial [0.15, %.3f]m' % (length, max_distance))
     # pathCallback adds body_height to BOTH endpoints. Convert exactly once.
     ground = [start[:], target_body[:]]

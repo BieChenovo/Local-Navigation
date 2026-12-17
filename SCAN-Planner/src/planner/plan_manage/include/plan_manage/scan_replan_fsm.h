@@ -17,6 +17,7 @@
 #include <bspline_opt/bspline_optimizer.h>
 #include <plan_env/grid_map.h>
 #include <scan_planner/Bspline.h>
+#include <scan_planner/GuardedPlan.h>
 #include <scan_planner/DataDisp.h>
 #include <plan_manage/planner_manager.h>
 #include <traj_utils/planning_visualization.h>
@@ -92,6 +93,10 @@ namespace scan_planner
     ros::Timer exec_timer_, safety_timer_;
     ros::Subscriber goal_sub_, odom_sub_, path_sub_, go2_execution_frozen_sub_;
     ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, self_inflation_pub_;
+    ros::Publisher guarded_plan_pub_;
+    ros::Time guarded_request_stamp_;
+    bool final_segment_{false};
+    void publishGuardedPlan(const scan_planner::Bspline &spline, bool emergency);
 
     /* helper functions */
     bool callReboundReplan(bool flag_use_poly_init, bool flag_randomPolyTraj); // front-end and back-end method
@@ -121,7 +126,7 @@ namespace scan_planner
     void checkCollisionCallback(const ros::TimerEvent &e);
     void rvizGoalCallback(const geometry_msgs::PoseStampedConstPtr &msg);
     void waypointCallback(const nav_msgs::PathConstPtr &msg);
-    void pathCallback(const nav_msgs::PathConstPtr &msg);
+    void pathCallback(const ros::MessageEvent<nav_msgs::Path const> &event);
     void odometryCallback(const nav_msgs::OdometryConstPtr &msg);
     void go2ExecutionFrozenCallback(const std_msgs::BoolConstPtr &msg);
 

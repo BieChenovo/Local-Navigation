@@ -58,8 +58,8 @@ class GuardTests(unittest.TestCase):
                          '$(arg check_goal_height)')
         self.assertEqual(launch.find("arg[@name='goal_wait_timeout']").get('default'), '30.0')
         for name, default in (('odom_max_age', '1.0'), ('cloud_max_age', '1.0'), ('odom_warn_age', '0.35'),
-                              ('max_goal_xy', '3.0'), ('max_goal_distance', '3.5'),
-                              ('max_trial_displacement', '3.7')):
+                              ('max_goal_xy', '0.0'), ('max_goal_distance', '0.0'),
+                              ('max_trial_displacement', '0.0')):
             self.assertEqual(launch.find("arg[@name='%s']" % name).get('default'), default)
             self.assertEqual(launch.find("node[@name='go2_nav_guard']/param[@name='%s']" % name).get('value'),
                              '$(arg %s)' % name)
@@ -85,19 +85,29 @@ class GuardTests(unittest.TestCase):
         down = guard.trial_reference([0, 0, .9], [1., 0, -.2], .4, 3.5)
         self.assertAlmostEqual(down['target_body'][2], .2)
         self.assertFalse(guard.at_goal([1., 0, .9], down['target_body']))
-        for xy, horizon in ((0., 3.5), (3.01, 3.5), (1., .5), (1., math.nan)):
+        for xy, horizon in ((0., 3.5), (.149, 3.5), (1., 0.), (1., math.nan)):
             with self.assertRaises(ValueError):
                 guard.trial_reference([0, 0, .4], [xy, 0, .5], .4, horizon)
 
-    def test_three_meter_goal_keeps_3d_and_horizon_bounds(self):
-        for x in (2.01, 3.):
+    def test_mission_distance_is_independent_of_planner_horizon(self):
+        for x in (2.01, 3., 12., 12.01, 30., 100.):
             up = guard.trial_reference([10., -2., .4], [10.+x, -2., 1.7], .4, 3.5)
             self.assertAlmostEqual(up['target_body'][2], 2.1)
-        for z, horizon in ((1.9, 3.5), (.5, 3.0)):
-            with self.assertRaisesRegex(ValueError, 'Goal distance'):
-                guard.trial_reference([0, 0, .4], [3., 0, z], .4, horizon)
+            self.assertAlmostEqual(up['distance_m'], math.hypot(x, 1.7))
+            self.assertEqual(up['horizon_m'], 3.5)
+        self.assertEqual(guard.trial_reference([0,0,.4], [9.,0,0], .4, 3.5)['distance_m'], 9.)
+
+    def test_explicit_caps_still_apply_to_the_whole_route(self):
+        with self.assertRaisesRegex(ValueError, 'Goal distance'):
+            guard.trial_reference([0, 0, .4], [12., 0, 1.], .4, 3.5, max_goal_distance=12.)
         with self.assertRaisesRegex(ValueError, 'horizontal goal'):
             guard.trial_reference([0,0,0], [3.,0,0], .4, 3.5, max_goal_xy=2.)
+        with self.assertRaisesRegex(ValueError, 'route exceeds 3D'):
+            guard.trial_reference([0,0,.4], [1.,0,0], .4, 3.5, max_goal_distance=12., via=[(7.,0,0)])
+
+    def test_nonfinite_length_is_rejected_without_fixed_caps(self):
+        with self.assertRaises(ValueError):
+            guard.trial_reference([0,0,.4], [0.,0,0], .4, 3.5, via=[(1e308,0,0)])
 
     def test_three_meter_spline_can_pass_but_range_escape_cannot(self):
         request = guard.trial_reference([0,0,0], [3.,0,0.6], .4, 3.5)

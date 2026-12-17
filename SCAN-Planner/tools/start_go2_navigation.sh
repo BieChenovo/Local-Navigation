@@ -16,6 +16,10 @@ if ! flock -n 9; then
 fi
 
 launch_file="$script_dir/go2_navigation.launch"
+if ! python3 -c 'from scan_planner.msg import GuardedPlan'; then
+    echo "Missing GuardedPlan. Rebuild the personal SCAN-Planner workspace with catkin_make before launching." >&2
+    exit 1
+fi
 planned_nodes=$(roslaunch --nodes "$launch_file" "$@")
 python3 - "$planned_nodes" <<'PY'
 import os

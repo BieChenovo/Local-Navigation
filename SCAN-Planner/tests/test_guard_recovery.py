@@ -58,6 +58,7 @@ class Harness:
         self.events, self.subscribers, self.services = [], {}, {}
         self.outputs, self.logs, self.sdk_calls = {}, [], []
         self.sdk_cache = None
+        self.restore_result = 0
         self.traj_id = 0
         self.shutdown_reason = None
 
@@ -80,14 +81,34 @@ class Harness:
     def confirm(self):
         return self.services['/scan_navigation/execute'](None)
 
-    def curve(self):
+    def waypoints(self, points, frame='world'):
+        poses = [NS(header=NS(frame_id=frame), pose=NS(position=point(*xyz))) for xyz in points]
+        self.emit('/scan_navigation/waypoints',
+                  NS(header=NS(stamp=Stamp(1000+self.now), frame_id='world'), poses=poses), '/test_goal')
+
+    def plan(self, msg, path=None, local=None, final=None, emergency=False):
+        path = path or self.outputs['/initial_path'][-1][1]
+        target = path.poses[-1].pose.position
+        end = final or point(target.x, target.y, target.z+.4)
+        self.emit('/scan_navigation/plan',
+                  NS(request_stamp=path.header.stamp, local_target=local or end, final_target=end,
+                     final_segment=local is None, emergency=emergency, spline=msg))
+
+    def segment(self, start, end, terminal, duration=3., **kwargs):
+        """A clamped-in-position cubic with explicit ends and increasing knots."""
+        self.traj_id += 1
+        points = [point(x=x) for x in (start, start, start, (start+end)/2, end, end, end)]
+        msg = NS(start_time=Stamp(1000+self.now), traj_id=self.traj_id, order=3,
+                 pos_pts=points, knots=[i*duration/4 for i in range(-3,8)])
+        self.plan(msg, local=None if terminal else point(x=end), **kwargs)
+
+    def curve(self, path=None):
         self.traj_id += 1
         header = NS(stamp=Stamp(1000+self.now), frame_id='world')
-        self.emit('/scan_planner_node/global_list', NS(header=header, points=[point()]))
         points = self.curve_points if self.curve_points is not None else [point(x=x, z=.4*x) for x in (-1., 0., 1., 2.)]
         msg = NS(start_time=header.stamp, traj_id=self.traj_id, order=3,
                  pos_pts=points, knots=[k*self.curve_duration for k in range(-3, len(points)+1)])
-        self.emit('/planning/bspline', msg)
+        self.plan(msg, path)
 
     def tick(self, delay):
         self.now = round(self.now+delay, 6)
@@ -139,7 +160,7 @@ class Harness:
             elif topic == '/scan_navigation/accepted_bspline':
                 self.controller_has_curve = True
             if topic == '/initial_path' and self.plans:
-                self.at(self.now+self.plan_delay, self.curve)
+                self.at(self.now+self.plan_delay, lambda: self.curve(message))
         return NS(publish=publish, get_num_connections=lambda: 2)
 
     def subscriber(self, topic, _kind, cb, *args, **_kwargs):
@@ -157,6 +178,8 @@ class Harness:
                 if isinstance(self.switch_result, Exception):
                     raise self.switch_result
                 return self.switch_result
+            if name == 'SwitchJoystick' and args == (True,):
+                return self.restore_result
             if name == 'Move' and any(args) and self.move_delay and not self.delayed_move:
                 self.delayed_move = True
                 self.tick(self.move_delay)
@@ -168,8 +191,8 @@ class Harness:
         modules = {}
         for package, types in {
             'geometry_msgs.msg': ['Twist', 'PoseStamped'], 'nav_msgs.msg': ['Odometry', 'Path'],
-            'sensor_msgs.msg': ['PointCloud2'], 'scan_planner.msg': ['Bspline'],
-            'std_msgs.msg': ['Bool'], 'std_srvs.srv': ['Trigger', 'TriggerResponse'],
+            'sensor_msgs.msg': ['PointCloud2'], 'scan_planner.msg': ['Bspline', 'GuardedPlan'],
+            'std_msgs.msg': ['Bool', 'String'], 'std_srvs.srv': ['Trigger', 'TriggerResponse'],
             'visualization_msgs.msg': ['Marker'],
         }.items():
             modules[package.split('.')[0]] = ModuleType(package.split('.')[0])
@@ -201,6 +224,7 @@ class Harness:
                 patch.object(guard.time, 'monotonic', lambda: self.now), \
                 patch.object(guard.time, 'sleep', self.tick), patch('signal.signal'):
             guard.main()
+            self.trials = [json.loads(f.read_text()) for f in sorted((Path(directory)/'runtime/logs/navigation_trials').glob('*.json'))]
             self.trace = json.loads((Path(directory)/'runtime/logs/scan_navigation_tracking.json').read_text())
             last = Path(directory)/'runtime/logs/scan_navigation_last_rejection.json'
             self.rejection = json.loads(last.read_text()) if last.exists() else None
@@ -208,6 +232,202 @@ class Harness:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_success_releases_then_waits_for_next_goal_in_same_process(self):
+        for motion in (True, False):
+            h = Harness(end=3., motion=motion, plans=False,
+                        body_x=lambda t: 0. if t < .5 else (1. if t < 1.9 else 2.))
+            h.at(.1, lambda: h.goal(1., z=-.4))
+            h.at(.2, lambda: h.segment(0., 1., True))
+            if motion:
+                h.at(.32, lambda: h.segment(0., 1., True))
+            h.at(1.25, lambda: h.goal(2., z=-.4))
+            h.at(1.45, lambda: h.segment(1., 2., True))
+            if motion:
+                h.at(1.65, lambda: h.segment(1., 2., True))
+            h.run()
+            self.assertEqual([r['reason'] for r in h.trials], ['goal reached in XYZ']*2)
+            self.assertEqual([r['goal']['start_body'][0] for r in h.trials], [0., 1.])
+            self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (True,))), 2 if motion else 0)
+            self.assertEqual([v for t,v in h.outputs['/scan_navigation/status']].count('waiting'), 3)
+            self.assertGreaterEqual(h.now, h.end)
+
+    def test_nine_meter_goal_tracks_multiple_native_replans_from_one_path(self):
+        for motion in (True, False):
+            pos = lambda t: max(0., min(9., (t-.4)*.5))
+            h = Harness(end=20., plans=False, motion=motion, body_x=pos,
+                        sdk_position=lambda t:[pos(t),0.,0.])
+            h.at(.1, lambda: h.goal(9., z=-.4))
+            # getLocalTarget on x(t)=0.5*t, horizon=3.5 m, start positions 0..6 m.
+            # Replay selected targets, not an assumption that all spans are exactly 3.5 m.
+            targets = (3.675, 4.725, 5.6, 6.65, 7.7, 8.575, 9.)
+            if motion:
+                h.at(.2, lambda: h.segment(0., targets[0], False, duration=8.))
+            for k, target in enumerate(targets):
+                h.at(.4+2*k, lambda k=k, target=target: h.segment(k, target, k==6, duration=8.))
+            h.run()
+            self.assertEqual(h.trace['reason'], 'goal reached in XYZ')
+            self.assertEqual(len(h.outputs['/initial_path']), 2 if motion else 1)
+            self.assertEqual(len(h.outputs['/initial_path'][0][1].poses), 2)
+            self.assertEqual([p['final_segment'] for p in h.trace['accepted_curves']], [False]*6+[True])
+            self.assertEqual(len({p['request_stamp'] for p in h.trace['accepted_curves']}), 1)
+            self.assertFalse(h.controller_lease_losses)
+            self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))), int(motion))
+
+    def test_single_far_goal_can_track_past_thirteen_meters(self):
+        pos = lambda t: max(0., min(16., (t-.4)*.5))
+        h = Harness(end=34., plans=False, body_x=pos, sdk_position=lambda t: [pos(t),0.,0.])
+        h.at(.1, lambda: h.goal(16., z=-.4))
+        h.at(.2, lambda: h.segment(0., 3.5, False, duration=8.))
+        for x in range(0, 15, 2):
+            h.at(.4+2*x, lambda x=x: h.segment(x, min(x+3.5,16.), x==14, duration=8.))
+        h.run()
+        self.assertEqual(h.trace['reason'], 'goal reached in XYZ')
+        self.assertEqual(h.trace['displacement_limit'], 17.)
+        self.assertEqual(h.trace['goal']['intermediate_waypoints'], 0)
+        self.assertEqual(len(h.trace['accepted_curves']), 8)
+        self.assertEqual(len(h.outputs['/initial_path']), 2)
+        for _, path in h.outputs['/initial_path']:
+            self.assertEqual([p.pose.position.x for p in path.poses], [0., 16.])
+
+    def test_timeout_counts_from_tracking_once_across_rolling_segments(self):
+        h = Harness(end=66., motion=False, plans=False, body_x=lambda t: max(0., (t-3.)*.5))
+        h.at(.1, lambda: h.goal(50., z=-.4))
+        h.at(30., lambda: h.goal(50., z=-.4))  # Same goal cannot renew the clock.
+        for x in range(0, 30, 2):
+            h.at(3.+2*x, lambda x=x: h.segment(x, x+3.5, False, duration=8.))
+        h.run()
+        self.assertIn('mission tracking timeout', h.shutdown_reason)
+        self.assertAlmostEqual(h.now, 63., delta=.03)
+        self.assertEqual(len(h.trace['accepted_curves']), 15)
+        self.assertEqual(len(h.outputs['/initial_path']), 1)
+
+    def test_long_waypoint_route_keeps_all_supplied_points(self):
+        h = Harness(end=.6, motion=False, plans=False)
+        route = [(7.,0.,-.4), (7.,9.,.2), (1.,9.,.2)]
+        h.at(.1, lambda: h.waypoints(route))
+        h.at(.2, lambda: h.segment(0., 3.5, False))
+        h.run()
+        path = h.outputs['/initial_path'][0][1]
+        self.assertEqual([guard.coordinates(p.pose.position) for p in path.poses],
+                         [(0.,0.,-.4)] + route)
+        self.assertGreater(h.trace['displacement_limit'], 23.)
+        self.assertEqual(len(h.trace['accepted_curves']), 1)
+
+    def test_route_preserves_ground_waypoints_and_checks_final_only_on_last_segment(self):
+        h = Harness(end=1.2, plans=False, motion=False)
+        route = [(2.,0.,-.4), (2.,2.,-.3), (0.,0.,-.4)]
+        h.at(.1, lambda: h.waypoints(route))
+        h.at(.2, lambda: h.segment(0., 2., False))
+        h.run()
+        self.assertEqual(h.trace['goal']['ground_endpoints'], [[0.,0.,-.4]]+[list(p) for p in route])
+        self.assertEqual(len(h.outputs['/initial_path'][0][1].poses), 4)
+        self.assertEqual(h.trace['goal']['intermediate_waypoints'], 2)
+        self.assertFalse(h.trace['last_goal_error']['within_tolerance'])
+        self.assertEqual(h.trace['reason'], 'shutdown')
+
+    def test_new_goal_releases_control_and_ignores_old_curve(self):
+        h = Harness(end=1.4, plans=False)
+        h.at(.1, lambda: h.goal(1., z=-.4))
+        h.at(.2, lambda: h.segment(0., 1., True))
+        h.at(.3, lambda: h.segment(0., 1., True))
+        h.at(.55, lambda: h.goal(2., z=-.4))
+        h.at(.67, lambda: h.segment(0., 1., True, path=h.outputs['/initial_path'][1][1]))
+        h.at(.75, lambda: h.segment(0., 2., True))
+        h.at(.85, lambda: h.segment(0., 2., True))
+        h.run()
+        self.assertEqual([msg.traj_id for t,msg in h.outputs['/scan_navigation/accepted_bspline']], [2,5])
+        self.assertEqual([args[0] for method,args in h.sdk_calls if method=='SwitchJoystick'],
+                         [False,True,False,True])
+        self.assertFalse(any(method=='Move' and any(args) for t,method,args in h.sdk_call_times if .55<=t<=.85))
+
+    def test_bad_waypoints_do_not_take_control(self):
+        for route,frame in [([], 'world'), ([(1,0,0)], 'map'), ([(float('nan'),0,0)],'world'),
+                            ([(x,0,0) for x in range(1,66)],'world'), ([(1,0,0),(1,0,.2)],'world')]:
+            h = Harness(end=.4)
+            h.at(.1,lambda: h.waypoints(route, frame))
+            h.run()
+            self.assert_waiting_without_motion(h)
+            self.assertIsNotNone(h.rejection)
+
+    def test_missing_successor_cannot_finish_or_coast(self):
+        h = Harness(end=2., plans=False)
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        h.at(.2, lambda: h.segment(0., 3.5, False))
+        h.at(.3, lambda: h.segment(0., 3.5, False, duration=.4))
+        h.run()
+        self.assertIn('expired without a fresh successor', h.shutdown_reason)
+        self.assertIn(('StopMove', ()), h.sdk_calls)
+
+    def test_invalid_plan_or_emergency_never_reaches_tracker(self):
+        for bad in [lambda: h.segment(0., 3.5, False, emergency=True),
+                    lambda: h.segment(0., 3.5, False, final=point(8.)),
+                    lambda: h.segment(0., 4.5, False), lambda: h.segment(.5, 3.5, False),
+                    lambda: h.segment(0., 3.5, True)]:
+            h = Harness(end=1., plans=False)
+            h.at(.1, lambda: h.goal(9., z=-.4))
+            h.at(.2, bad)
+            h.run()
+            self.assertFalse(h.sdk_calls)
+            self.assertFalse(h.outputs['/scan_navigation/accepted_bspline'])
+
+    def test_no_rearm_on_failed_remote_restoration(self):
+        h = Harness(end=2., plans=False)
+        h.restore_result = 77
+        h.at(.1, lambda: h.goal(1., z=-.4))
+        h.at(.2, lambda: h.segment(0., 1., True))
+        h.at(.3, lambda: h.segment(0., 1., True))
+        h.at(.55, lambda: h.goal(2., z=-.4))
+        h.run()
+        self.assertIn('unconfirmed',h.shutdown_reason)
+        self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))),1)
+
+    def test_rolling_segment_must_match_its_own_xyz_even_for_flat_arrival(self):
+        h = Harness(end=.8, plans=False, motion=False, params_override={'~check_goal_height':False})
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        def mismatched():
+            h.segment(0.,3.5,False)
+            # Same request, fresh curve, but the local target is on a different level.
+            msg = NS(start_time=Stamp(1000+h.now),traj_id=2,order=3,
+                     pos_pts=[point(x=x) for x in (0.,0.,0.,2.,3.5,3.5,3.5)],
+                     knots=list(range(-3,8)))
+            h.plan(msg,local=point(3.5,0.,.3))
+        h.at(.2,mismatched)
+        h.run()
+        self.assertIn('start or endpoint',h.shutdown_reason)
+        self.assertFalse(h.outputs['/scan_navigation/accepted_bspline'])
+
+    def test_emergency_is_latched_even_if_new_spline_arrives_in_same_tick(self):
+        h = Harness(end=1.,plans=False)
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        h.at(.2, lambda: h.segment(0.,3.5,False))
+        h.at(.3, lambda: h.segment(0.,3.5,False))
+        h.at(.5, lambda: h.segment(0.,3.5,False,emergency=True))
+        h.at(.5, lambda: h.segment(0.,3.5,False))
+        h.run()
+        self.assertEqual(h.shutdown_reason,'planner emergency stop')
+        self.assertEqual(len(h.outputs['/scan_navigation/accepted_bspline']),1)
+        self.assertIn(('SwitchJoystick',(True,)),h.sdk_calls)
+
+    def test_latched_goal_does_not_restart_after_success(self):
+        h = Harness(end=2.,plans=False,motion=False,body_x=lambda t: 0. if t<.5 or t>1.2 else 1.)
+        h.at(.1,lambda:h.goal(1.,z=-.4))
+        h.at(.2,lambda:h.segment(0.,1.,True))
+        h.at(1.4,lambda:h.goal(1.,stamp_age=1.3,z=-.4))
+        h.run()
+        self.assertEqual(len(h.outputs['/initial_path']),1)
+        self.assertEqual(h.trace['reason'],'goal reached in XYZ')
+
+    def test_stop_when_waiting_after_first_success_never_starts_second(self):
+        h = Harness(end=2.,plans=False,body_x=lambda t: 0. if t<.5 else 1.)
+        h.at(.1,lambda:h.goal(1.,z=-.4))
+        h.at(.2,lambda:h.segment(0.,1.,True))
+        h.at(.3,lambda:h.segment(0.,1.,True))
+        h.at(1.2,lambda:h.services['/scan_navigation/stop'](None))
+        h.at(1.2,lambda:h.goal(2.,z=-.4))
+        h.run()
+        self.assertEqual(h.sdk_calls.count(('SwitchJoystick',(False,))),1)
+        self.assertEqual(h.trace['reason'],'goal reached in XYZ')
+
     def test_flat_arrival_settles_after_curve_end_despite_z_variation(self):
         for motion in (False, True):
             with self.subTest(motion=motion):
@@ -217,7 +437,8 @@ class RecoveryTests(unittest.TestCase):
                             body_z=lambda t: -.04 if t < 1.1 else -.093)
                 h.at(.1, lambda: h.goal(z=-.4))
                 h.run()
-                self.assertEqual(h.shutdown_reason, 'goal reached in XY (height check disabled)')
+                self.assertEqual(h.trace['reason'], 'goal reached in XY (height check disabled)')
+                self.assertGreaterEqual(h.now, h.end)
                 self.assertFalse(h.trace['check_goal_height'])
                 self.assertGreaterEqual(h.trace['last_goal_error']['settled_for_s'], .4)
                 self.assertGreater(h.trace['last_goal_error']['z_m'], .08)
@@ -413,7 +634,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertIsNone(h.rejection)
 
     def test_invalid_goal_is_rejected_and_fresh_resubmission_works(self):
-        for kwargs in ({'x': 3.01}, {'frame': 'map'}, {'stamp_age': 3.}):
+        for kwargs in ({'x': .01}, {'frame': 'map'}, {'stamp_age': 3.}):
             with self.subTest(kwargs=kwargs):
                 h = Harness(end=1.8)
                 h.at(.1, lambda: h.goal(**kwargs))
@@ -431,10 +652,10 @@ class RecoveryTests(unittest.TestCase):
                 def bad_curve():
                     h.curve()
                     if invalid == 'endpoint':
-                        h.emit('/planning/bspline', NS(start_time=Stamp(1000+h.now), traj_id=2, order=3,
+                        h.plan(NS(start_time=Stamp(1000+h.now), traj_id=2, order=3,
                                pos_pts=[point(x=x, z=3.) for x in (-1., 0., 1., 2.)], knots=list(range(-3, 5))))
                     else:
-                        h.emit('/planning/bspline', NS(start_time=Stamp(999.), traj_id=2, order=3,
+                        h.plan(NS(start_time=Stamp(999.), traj_id=2, order=3,
                                pos_pts=[point(x=x, z=.4*x) for x in (-1., 0., 1., 2.)], knots=list(range(-3, 5))))
                 h.at(.2, bad_curve)
                 h.run()
@@ -524,7 +745,8 @@ class RecoveryTests(unittest.TestCase):
         h.at(.2, lambda: h.goal(x=.7))
         h.run()
         self.assert_control_preparation_aborted(h)
-        self.assertIn('another goal received', h.shutdown_reason)
+        self.assertEqual(h.trials[0]['reason'], 'superseded by a newer goal')
+        self.assertEqual(h.outputs['/initial_path'][-1][1].poses[-1].pose.position.x, .7)
 
     def test_stale_localization_after_switch_is_not_used_to_start(self):
         h = Harness(switch_delay=.312, age=lambda t: 1.2 if t >= .2 else .05)
@@ -657,8 +879,8 @@ class RecoveryTests(unittest.TestCase):
         h.run()
         self.assert_auto_tracking(h)
         self.assertEqual(h.shutdown_reason, 'shutdown')
-        self.assertEqual(h.trace['range_limits'], dict(max_goal_xy=3., max_goal_distance=3.5,
-                                                      max_trial_displacement=3.7))
+        self.assertEqual(h.trace['range_limits'], dict(max_goal_xy=0., max_goal_distance=0.,
+                                                      max_trial_displacement=0.))
         self.assertEqual(h.trace['goal']['target_body'], [3., 0., .4])
 
     def test_displacement_over_3_7m_still_aborts(self):
@@ -666,7 +888,15 @@ class RecoveryTests(unittest.TestCase):
         h.at(.1, h.goal)
         h.run()
         self.assert_auto_tracking(h)
-        self.assertIn('trial time/distance limit', h.shutdown_reason)
+        self.assertIn('mission displacement exceeds 3.700 m', h.shutdown_reason)
+        self.assertIn(('StopMove', ()), h.sdk_calls)
+
+    def test_explicit_displacement_override_is_used(self):
+        h = Harness(params_override={'~max_trial_displacement': 2.},
+                    sdk_position=lambda t: [2.01 if t > .5 else 0.,0.,0.])
+        h.at(.1, h.goal)
+        h.run()
+        self.assertIn('mission displacement exceeds 2.000 m', h.shutdown_reason)
         self.assertIn(('StopMove', ()), h.sdk_calls)
 
     def test_goal_distance_override_is_used(self):
@@ -678,7 +908,9 @@ class RecoveryTests(unittest.TestCase):
 
     def test_invalid_range_limits_fail_before_sdk_connection(self):
         for params in ({'~max_goal_xy': float('nan')}, {'~max_goal_xy': .1},
-                       {'~max_goal_distance': 2.5}, {'~max_trial_displacement': 3.5}):
+                       {'~max_goal_distance': -1.}, {'~max_trial_displacement': float('inf')},
+                       {'~max_goal_xy': 3., '~max_goal_distance': 2.5},
+                       {'~max_goal_distance': 3.5, '~max_trial_displacement': 3.5}):
             with self.subTest(params=params):
                 h = Harness(params_override=params)
                 with self.assertRaisesRegex(ValueError, 'range limits must be finite'):
