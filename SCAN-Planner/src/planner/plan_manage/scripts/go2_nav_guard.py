@@ -12,13 +12,34 @@ PROJECT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(PROJECT / "tools"))
 from scan_goal_geometry import distance, goal_reference, reference_path, sample_spline, xyz
 
+# Localization error applies to the measured body, not to SCAN's own targets.
+BODY_XY_M, BODY_Z_M = .30, .30
+PLAN_XY_M, PLAN_Z_M = .15, .08
+MAX_GOAL_BACKTRACK_M = .50
+
 
 def feedback_error(now, stamps, keys, axes, height, rpy):
     for name, stamp, limit in stamps:
         if stamp is None or now-stamp > limit: return name+' stale'
     if keys or any(not math.isfinite(v) or abs(v)>.12 for v in axes): return 'remote takeover'
-    if not all(math.isfinite(v) for v in [height]+list(rpy)) or height<.2 or max(abs(v) for v in rpy[:2])>.3: return 'posture guard'
+    if len(rpy) != 3 or not all(math.isfinite(v) for v in (height, *rpy)):
+        return 'invalid SDK body height or orientation'
+    if height < .2:
+        return f'low SDK body height: {height:.4f} m < 0.200 m'
+    # Pitch follows the stair slope. Keep the independent lateral tilt check.
+    if abs(rpy[0]) > .3:
+        return f'roll limit: {rpy[0]:.4f} rad (absolute limit 0.300 rad)'
     return None
+
+
+def sdk_posture(state, stamp):
+    """Retain the SDK feedback used for the decision, including an aborted tick."""
+    def finite(value):
+        return float(value) if math.isfinite(value) else None
+    return dict(stamp=stamp, body_height_m=finite(state.body_height),
+                rpy_rad=[finite(a) for a in state.imu_state.rpy])
+
+
 def measurement_error(now_ros, stamps):
     """Arrival freshness alone cannot detect queued, obsolete localization."""
     for name, stamp, limit in stamps:
@@ -30,9 +51,18 @@ def measurement_error(now_ros, stamps):
     return None
 
 def limited(v, limits):
-    if len(v)!=3 or not all(math.isfinite(x) for x in v): raise ValueError('invalid command')
-    if len(limits)!=3 or not all(math.isfinite(b) and b>0 for b in limits): raise ValueError('invalid speed limits')
-    return tuple(max(-b,min(b,x)) for x,b in zip(v,limits))
+    """Limit body-frame translation without changing direction. Yaw is independent."""
+    if len(v) != 3 or not all(math.isfinite(x) for x in v):
+        raise ValueError('invalid command')
+    if len(limits) != 2 or not all(math.isfinite(b) and b > 0 for b in limits):
+        raise ValueError('invalid speed limits')
+    vx, vy, yaw = v
+    max_vxy, max_vyaw = limits
+    speed = math.hypot(vx, vy)
+    if not math.isfinite(speed):
+        raise ValueError('invalid horizontal speed')
+    scale = max_vxy / speed if speed > max_vxy else 1.
+    return vx * scale, vy * scale, max(-max_vyaw, min(max_vyaw, yaw))
 
 def motion_error(history, window=4.0):
     if len(history)<2 or history[-1]['time']-history[0]['time']<window:
@@ -128,11 +158,19 @@ def route_reference(body, msg, height, horizon, limits):
                            limits['max_goal_distance'], via=points[:-1])
 
 
-def at_goal(body, target, check_height=True):
-    if not all(math.isfinite(v) for v in (*body, *target)):
+def position_error(a, b):
+    return math.hypot(a[0]-b[0], a[1]-b[1]), abs(a[2]-b[2])
+
+
+def within_position(a, b, xy_limit, z_limit):
+    if not all(math.isfinite(v) for v in (*a, *b)):
         return False
-    return (math.hypot(target[0]-body[0], target[1]-body[1]) < .15
-            and (not check_height or abs(target[2]-body[2]) < .08))
+    xy, z = position_error(a, b)
+    return xy < xy_limit and (z_limit is None or z < z_limit)
+
+
+def at_goal(body, target, check_height=True):
+    return within_position(body, target, BODY_XY_M, BODY_Z_M if check_height else None)
 
 
 def validate_spline(msg, body, request, max_radius=3.5, local_target=None):
@@ -145,21 +183,55 @@ def validate_spline(msg, body, request, max_radius=3.5, local_target=None):
     # Evaluate the actual curve endpoints; uniform spline control points can extend past them.
     curve = sample_spline(points, msg.knots, msg.order, count=2)
     expected = request['target_body'] if local_target is None else local_target
-    if distance(curve['start'], body) > .15 or not at_goal(curve['end'], expected):
-        raise ValueError('trajectory start or endpoint does not match this local goal')
+    # The start always includes height, even for XY-only arrival on flat ground.
+    for label, actual, target, xy_max, z_max in (
+            ('start', curve['start'], body, BODY_XY_M, BODY_Z_M),
+            ('endpoint', curve['end'], expected, PLAN_XY_M, PLAN_Z_M)):
+        if not within_position(actual, target, xy_max, z_max):
+            xy, z = position_error(actual, target)
+            raise ValueError(f'trajectory {label} mismatch: XY={xy:.4f}m (limit <{xy_max:.3f}m), '
+                             f'Z={z:.4f}m (limit <{z_max:.3f}m)')
     return curve['duration_s']
+
+
+class GoalMismatch(ValueError):
+    """SCAN proposed a different destination. Only recoverable before takeover."""
+
+
+def plan_destination(plan, request):
+    """Only the global occupancy search may substitute the requested endpoint."""
+    requested = request['target_body']
+    original = xyz(coordinates(plan.requested_target))
+    final = xyz(coordinates(plan.final_target))
+    backtrack = plan.goal_backtrack_m
+    if distance(original, requested) > 1e-6:
+        raise GoalMismatch('planner reference does not match this request')
+    if not math.isfinite(backtrack) or backtrack < 0.:
+        raise GoalMismatch('invalid goal backtrack distance')
+    if not plan.occupied_goal_adjusted:
+        if backtrack != 0. or not within_position(final, requested, PLAN_XY_M, PLAN_Z_M):
+            raise GoalMismatch('planner changed the requested final goal')
+        return requested
+
+    # A curved path can backtrack much farther than the endpoint displacement.
+    # Check both independently of arrival tolerances and check_goal_height.
+    offset = distance(final, requested)
+    if max(backtrack, offset) > MAX_GOAL_BACKTRACK_M + 1e-9:
+        raise GoalMismatch(f'occupied goal backtrack exceeds {MAX_GOAL_BACKTRACK_M:.3f}m '
+                           f'(path={backtrack:.6f}m, offset={offset:.6f}m)')
+    if backtrack == 0. or offset > backtrack + 1e-6:
+        raise GoalMismatch('inconsistent occupied goal backtrack distance')
+    return final
 
 
 def validate_plan(plan, body, request):
     """Verify SCAN's synchronized local and final body targets independently."""
     if plan.emergency:
         raise ValueError('planner emergency stop')
-    final = xyz(coordinates(plan.final_target))
+    target = plan_destination(plan, request)
     local = xyz(coordinates(plan.local_target))
-    if not at_goal(final, request['target_body']):
-        raise ValueError('planner changed the requested final goal')
-    if plan.final_segment and not at_goal(local, request['target_body']):
-        raise ValueError('incorrect final segment target')
+    if plan.final_segment and not within_position(local, target, PLAN_XY_M, PLAN_Z_M):
+        raise GoalMismatch('incorrect final segment target')
     if not plan.final_segment and distance(local, body) < .1:
         raise ValueError('degenerate rolling target')
     # getLocalTarget samples the reference discretely. Allow a bounded overshoot
@@ -167,8 +239,9 @@ def validate_plan(plan, body, request):
     horizon = request['horizon_m']
     if distance(local, body) > horizon + .5:
         raise ValueError('local target outside SCAN horizon margin')
-    return validate_spline(plan.spline, body, request, horizon + .7,
-                           request['target_body'] if plan.final_segment else local)
+    duration = validate_spline(plan.spline, body, request, horizon + .7,
+                               target if plan.final_segment else local)
+    return duration, target
 
 
 def connect_sport(cache):
@@ -232,7 +305,7 @@ def main():
                     ('max_goal_xy', 'max_goal_distance', 'max_trial_displacement')}
     validate_range_limits(**range_limits)
     limits = tuple(float(rospy.get_param('~'+key, default)) for key, default in
-                   (('max_vx', .5), ('max_vy', .4), ('max_vyaw', .8)))
+                   (('max_vxy', .75), ('max_vyaw', .8)))
     limited((0., 0., 0.), limits)
     height = float(rospy.get_param('/scan_planner_node/grid_map/body_height'))
     horizon = float(rospy.get_param('/scan_planner_node/fsm/planning_horizon'))
@@ -324,7 +397,10 @@ def main():
         rejected_goals = deque(maxlen=32)
         input_ages = {}
         input_timing = {}
+        last_sdk_posture = None
         last_goal_error = None
+        effective_target = None
+        goal_backtrack_m = 0.
         last_wait_error = None
         owns_control = False
         phase = 'waiting'
@@ -368,7 +444,7 @@ def main():
             enable_pub.publish(True)
             last_enable_sent = sent_now
 
-        def reject_pending(cause, received):
+        def reject_pending(cause, received, plan=None):
             """Discard only an unexecuted request, keeping the required node alive."""
             nonlocal phase, goal_msg, request, request_receipt, sent, stamp
             if owns_control or phase not in ('waiting', 'planning'):
@@ -380,6 +456,16 @@ def main():
                             cloud_max_age=cloud_max_age,
                             range_limits=range_limits,
                             last_input_ages=dict(input_ages), input_timing=dict(input_timing))
+            if plan is not None:
+                rejected.update(requested_body=request['target_body'],
+                                planner_final_body=coordinates(plan.final_target),
+                                planner_local_body=coordinates(plan.local_target),
+                                occupied_goal_adjusted=plan.occupied_goal_adjusted,
+                                goal_backtrack_m=plan.goal_backtrack_m,
+                                final_segment=plan.final_segment, request_stamp=stamp)
+                rospy.logwarn('Rejected plan, world body XYZ: requested=%s, planner final=%s, local=%s',
+                              rejected['requested_body'], rejected['planner_final_body'],
+                              rejected['planner_local_body'])
             rejected_goals.append(rejected)
             with data_lock:
                 # Preserve a newer goal received concurrently with this rejection.
@@ -387,6 +473,7 @@ def main():
                     data.pop('goal', None)
                 data.pop('active_stamp', None)
                 data.pop('plan', None)
+                data.pop('cmd', None)
             phase = 'waiting'
             status_pub.publish(phase)
             goal_msg = request = request_receipt = sent = stamp = None
@@ -411,11 +498,14 @@ def main():
         rospy.logwarn('Mode 3: %s; automatic execution after goal and trajectory checks; '
                       'waiting for a world-frame ground goal or waypoints (no execute confirmation).',
                       'user-enabled SDK' if enable_motion else 'shadow (no SDK)')
+        rospy.loginfo('Command limits: XY norm %.3f m/s, yaw %.3f rad/s.', *limits)
         rospy.loginfo('Odometry age thresholds: warn=%.3fs, max=%.3fs; arrival timeout remains 0.400s.',
                       odom_warn_age, odom_max_age)
         rospy.loginfo('LIO cloud age threshold: max=%.3fs; arrival timeout remains 0.700s.', cloud_max_age)
-        rospy.loginfo('Arrival check: %s; XY tolerance=0.150m, Z check=%s, stable hold=0.400s. '
-                      'Planning and spline endpoint validation remain XYZ.', arrival_axes, check_goal_height)
+        rospy.loginfo('Arrival check: %s, XY <%.3fm, Z %s, stable hold=0.400s. '
+                      'Trajectory start: XY <%.3fm, Z <%.3fm. Plan targets: XY <%.3fm, Z <%.3fm.',
+                      arrival_axes, BODY_XY_M, f'<{BODY_Z_M:.3f}m' if check_goal_height else 'disabled',
+                      BODY_XY_M, BODY_Z_M, PLAN_XY_M, PLAN_Z_M)
         rospy.loginfo('Fixed caps (0=off): route XY=%.3fm, route 3D=%.3fm, trial displacement=%.3fm; '
                       'planning horizon=%.3fm.', range_limits['max_goal_xy'], range_limits['max_goal_distance'],
                       range_limits['max_trial_displacement'], horizon)
@@ -480,6 +570,7 @@ def main():
                     err = 'nonfinite odometry'
                 if enable_motion:
                     state, st = data['state']
+                    last_sdk_posture = sdk_posture(state, ros_now)
                     (keys, axes), rt = data['remote']
                     err = err or feedback_error(now, [('sport', st, .25), ('remote', rt, .25)],
                                                 keys, axes, state.body_height, state.imu_state.rpy)
@@ -502,7 +593,13 @@ def main():
                     if not same_goal(received[0], goal_msg):
                         # Preemption never splices a new task onto an enabled tracker.
                         # Recheck again after the release, against the updated body pose.
-                        route_reference(body, received[0], height, horizon, range_limits)
+                        try:
+                            route_reference(body, received[0], height, horizon, range_limits)
+                        except ValueError as exc:
+                            if owns_control or phase != 'planning':
+                                raise
+                            reject_pending(str(exc), received)
+                            continue
                         replacement = received
                         reason = 'superseded by a newer goal'
                         resume = True
@@ -549,7 +646,15 @@ def main():
                         if (not stamp <= start_stamp or not -.1 <= ros_now-start_stamp <= .5
                                 or spline.traj_id <= last_id):
                             raise ValueError('obsolete or reordered trajectory')
-                        duration = validate_plan(plan, body, request)
+                        try:
+                            duration, destination = validate_plan(plan, body, request)
+                        except GoalMismatch as exc:
+                            # Both first plans and post-takeover replans use 'planning'.
+                            # Never rearm after takeover or during shadow tracking.
+                            if owns_control or phase != 'planning':
+                                raise
+                            reject_pending(str(exc), received, plan)
+                            continue
                         if stop.is_set() or rospy.is_shutdown():
                             break
                         if phase == 'planning' and enable_motion and not owns_control:
@@ -575,6 +680,19 @@ def main():
                                 data.pop('cmd', None)
                             phase = 'replanning_after_control'
                             continue
+                        # Pin the effective endpoint only on the plan actually
+                        # forwarded, never on the preview before SDK takeover.
+                        if effective_target is None:
+                            effective_target = destination
+                            goal_backtrack_m = plan.goal_backtrack_m
+                            if plan.occupied_goal_adjusted:
+                                rospy.logwarn('Occupied goal fallback: requested=%s, effective=%s, '
+                                              'backtrack=%.4fm (max %.3fm).',
+                                              request['target_body'], effective_target,
+                                              goal_backtrack_m, MAX_GOAL_BACKTRACK_M)
+                        elif (distance(destination, effective_target) > 1e-6
+                              or abs(plan.goal_backtrack_m - goal_backtrack_m) > 1e-6):
+                            raise GoalMismatch('planner changed the effective goal during tracking')
                         last_id = spline.traj_id
                         if not accepted_pub.get_num_connections() or not subs['frozen'].get_num_connections():
                             raise ValueError('trajectory tracker disconnected')
@@ -584,7 +702,7 @@ def main():
                         final_segment = plan.final_segment
                         local_target = coordinates(plan.local_target)
                         rospy.loginfo('SCAN trajectory %s, local=%s, final=%s, terminal=%s',
-                                      last_id, local_target, request['target_body'], final_segment)
+                                      last_id, local_target, effective_target, final_segment)
                         if phase == 'planning':
                             phase = 'tracking'
                             status_pub.publish(phase)
@@ -596,7 +714,7 @@ def main():
                             origin = tuple(state.position) if enable_motion else body
                             keep_tracker_enabled()
                             rospy.logwarn('Automatic tracking started: body goal %s, traj %s, motion=%s.',
-                                          request['target_body'], last_id, enable_motion)
+                                          effective_target, last_id, enable_motion)
                         forwarded = time.monotonic()
                         accepted_pub.publish(spline)
                         accepted_curves.append(dict(traj_id=last_id, stamp=ros_now, order=spline.order,
@@ -613,17 +731,20 @@ def main():
                     raise ValueError('mission tracking timeout (60 s)')
                 if distance(origin, state.position if enable_motion else body) > displacement_limit:
                     raise ValueError('mission displacement exceeds %.3f m' % displacement_limit)
-                target = request['target_body']
+                target = effective_target
                 within_goal = final_segment and at_goal(body, target, check_height=check_goal_height)
+                requested_xy, requested_z = position_error(body, request['target_body'])
                 last_goal_error = dict(stamp=ros_now, body=list(body), target_body=list(target),
+                                       requested_xy_m=requested_xy, requested_z_m=requested_z,
                                        xy_m=math.hypot(target[0]-body[0], target[1]-body[1]),
                                        z_m=abs(target[2]-body[2]), within_tolerance=within_goal)
                 if within_goal:
                     settled = now if settled is None else settled
                     last_goal_error['settled_for_s'] = now-settled
                     if now-settled >= .4:
-                        reason = ('goal reached in XYZ' if check_goal_height
-                                  else 'goal reached in XY (height check disabled)')
+                        destination_label = 'occupied goal fallback' if goal_backtrack_m else 'goal'
+                        axes = 'XYZ' if check_goal_height else 'XY (height check disabled)'
+                        reason = f'{destination_label} reached in {axes}'
                         resume = True
                         break
                 else:
@@ -654,9 +775,12 @@ def main():
                               traj_id=last_id, yaw_hold=bool(yaw_hold),
                               odometry_age=ros_now-odom.header.stamp.to_sec(),
                               cloud_age=ros_now-cloud.header.stamp.to_sec(),
-                              remaining=distance(body, request['target_body']))
+                              remaining=distance(body, target))
                 if enable_motion:
-                    sample.update(sdk_position=list(state.position), sdk_yaw=state.imu_state.rpy[2])
+                    sample.update(sdk_position=list(state.position), sdk_yaw=state.imu_state.rpy[2],
+                                  sdk_roll=last_sdk_posture['rpy_rad'][0],
+                                  sdk_pitch=last_sdk_posture['rpy_rad'][1],
+                                  sdk_body_height_m=last_sdk_posture['body_height_m'])
                     history.append(sample)
                     while len(history)>1 and sample['time']-history[1]['time']>=4.:
                         history.popleft()
@@ -723,17 +847,25 @@ def main():
             trace_dir = log_dir / 'navigation_trials'
             trace_dir.mkdir(parents=True, exist_ok=True)
             payload = json.dumps(dict(reason=reason, goal=request, enable_motion=enable_motion,
+                                      effective_target_body=effective_target,
+                                      occupied_goal_adjusted=bool(goal_backtrack_m),
+                                      goal_backtrack_m=goal_backtrack_m,
+                                      max_goal_backtrack_m=MAX_GOAL_BACKTRACK_M,
                                       execution_policy='automatic_after_validation',
                                       check_goal_height=check_goal_height,
-                                      arrival_check=dict(axes=arrival_axes, xy_tolerance_m=.15,
-                                                         z_tolerance_m=.08 if check_goal_height else None,
+                                      arrival_check=dict(axes=arrival_axes, xy_tolerance_m=BODY_XY_M,
+                                                         z_tolerance_m=BODY_Z_M if check_goal_height else None,
                                                          hold_s=.4),
+                                      trajectory_start_check=dict(xy_tolerance_m=BODY_XY_M, z_tolerance_m=BODY_Z_M),
+                                      plan_target_check=dict(xy_tolerance_m=PLAN_XY_M, z_tolerance_m=PLAN_Z_M),
                                       last_goal_error=last_goal_error,
+                                      last_sdk_posture=last_sdk_posture,
                                       odom_max_age=odom_max_age, odom_warn_age=odom_warn_age,
                                       cloud_max_age=cloud_max_age,
                                       range_limits=range_limits, displacement_limit=displacement_limit,
                                       goal_receipt=request_receipt, goal_wait_timeout=goal_wait_timeout,
-                                      speed_limits=limits, last_input_ages=input_ages,
+                                      speed_limits=dict(max_vxy=limits[0], max_vyaw=limits[1]),
+                                      last_input_ages=input_ages,
                                       input_timing=input_timing, rejected_goals=list(rejected_goals),
                                       max_enable_gap_s=max_enable_gap, sdk_calls=sdk_calls,
                                       accepted_curves=accepted_curves, samples=samples))

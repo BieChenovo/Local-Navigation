@@ -102,13 +102,21 @@ try:
     pubs, _, _ = rosgraph.Master(rospy.get_name()).getSystemState()
     forbidden = [(topic, names) for topic,names in pubs if topic in ['/cmd_vel', '/scan_navigation/cmd_vel'] and names]
     assert not forbidden, 'Unexpected velocity publisher: '+repr(forbidden)
+    max_vel = rospy.get_param('/scan_planner_node/manager/max_vel')
+    assert math.isclose(max_vel, .6), max_vel
     summary = []
     for m in splines:
         pts = m.pos_pts
         if not pts:
             continue
         assert all(math.isfinite(v) for p in pts for v in (p.x,p.y,p.z))
+        # The velocity spline is a convex combination of derivative controls.
+        xy_bound = max(m.order * math.hypot(b.x-a.x, b.y-a.y)
+                       / (m.knots[i+m.order+1] - m.knots[i+1])
+                       for i, (a,b) in enumerate(zip(pts, pts[1:])))
+        assert xy_bound <= max_vel + 1e-6, (m.traj_id, xy_bound, max_vel)
         summary.append({'traj_id':m.traj_id,'control_points':len(pts),'x_range':[min(p.x for p in pts),max(p.x for p in pts)],
+                        'xy_speed_bound_mps': xy_bound,
                         'z_range':[min(p.z for p in pts),max(p.z for p in pts)]})
     report = {'input':'Synthetic rising 3D surface and ground route z=0..0.8m, body_height=0.4m',
               'navi_mode':rospy.get_param('/scan_planner_node/fsm/navi_mode'), 'splines':summary,

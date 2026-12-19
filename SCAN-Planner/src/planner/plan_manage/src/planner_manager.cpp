@@ -1,6 +1,7 @@
 // #include <fstream>
 #include <plan_manage/planner_manager.h>
 #include <cmath>
+#include <stdexcept>
 #include <thread>
 
 namespace scan_planner
@@ -50,6 +51,8 @@ namespace scan_planner
     /* read algorithm parameters */
 
     nh.param("manager/max_vel", pp_.max_vel_, -1.0);
+    if (!std::isfinite(pp_.max_vel_) || pp_.max_vel_ <= 0.0)
+      throw std::invalid_argument("manager/max_vel must be finite and positive");
     nh.param("manager/max_acc", pp_.max_acc_, -1.0);
     nh.param("manager/max_jerk", pp_.max_jerk_, -1.0);
     nh.param("optimization/vel_tolerance", pp_.vel_tolerance_, 1.0);
@@ -299,7 +302,9 @@ namespace scan_planner
         pos = UniformBspline(optimal_control_points, 3, ts);
     }
 
-    if (!flag_step_2_success || !checkDynamicFeasibility(pos))
+    // Apply the hard XY limit after the last geometry change, before the FSM
+    // and tracker get their shared knots, derivatives and duration.
+    if (!flag_step_2_success || !pos.limitPlanarSpeed(pp_.max_vel_) || !checkDynamicFeasibility(pos))
     {
       printf("\033[34mThis refined trajectory is unsafe or dynamically infeasible. Skip publishing it.\n\033[0m");
       continuous_failures_count_++;
@@ -522,6 +527,11 @@ namespace scan_planner
     {
       const double tc = std::min(t, duration);
       Eigen::Vector3d vel = vel_traj.evaluateDeBoorT(tc);
+      if (!vel.allFinite() || vel.head<2>().norm() > pp_.max_vel_ + 1e-6)
+      {
+        ROS_WARN_STREAM("Invalid horizontal reference at t=" << tc << ", velocity=" << vel.transpose());
+        return false;
+      }
       if (vel.norm() > vel_limit)
       {
         ROS_WARN_STREAM("Dynamic feasibility check failed: velocity limit exceeded at t="
@@ -530,7 +540,7 @@ namespace scan_planner
       }
 
       Eigen::Vector3d acc = acc_traj.evaluateDeBoorT(tc);
-      if (acc.norm() > acc_limit)
+      if (!acc.allFinite() || acc.norm() > acc_limit)
       {
         ROS_WARN_STREAM("Dynamic feasibility check failed: acceleration limit exceeded at t="
                         << tc << ", |a|=" << acc.norm() << " > " << acc_limit);

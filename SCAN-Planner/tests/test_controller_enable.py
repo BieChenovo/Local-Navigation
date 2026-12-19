@@ -38,6 +38,12 @@ def main():
         guard = next(node for node in configuration.nodes if node.name == 'go2_nav_guard')
         assert guard.required == (motion == 'true')
         assert configuration.params['/closed_loop_controller/require_enable'].value is True
+        assert configuration.params['/scan_planner_node/manager/max_vel'].value == .90
+        assert configuration.params['/scan_planner_node/optimization/max_vel'].value == .90
+        for node in ('closed_loop_controller', 'go2_nav_guard'):
+            assert configuration.params[f'/{node}/max_vxy'].value == 1.0
+            assert configuration.params[f'/{node}/max_vyaw'].value == .8
+        assert configuration.params['/closed_loop_controller/heading_error_threshold'].value == .35
         configurations.append({'enable_motion': motion, 'guard_required': guard.required})
 
     launch = folder / 'test.launch'
@@ -51,8 +57,7 @@ def main():
     <param name="heading_error_threshold" value="0.35"/>
     <param name="kp_pos" value="0.8"/>
     <param name="kp_yaw" value="1.5"/>
-    <param name="max_vx" value="0.15"/>
-    <param name="max_vy" value="0.05"/>
+    <param name="max_vxy" value="0.15"/>
     <param name="max_vyaw" value="0.3"/>
     <param name="finish_dist" value="0.15"/>
   </node>

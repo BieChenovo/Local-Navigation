@@ -4,6 +4,7 @@
 #include <Eigen/Eigen>
 #include <algorithm>
 #include <iostream>
+#include <vector>
 
 using namespace std;
 
@@ -64,6 +65,7 @@ namespace scan_planner
 
     void setPhysicalLimits(const double &vel, const double &acc, const double &tolerance);
     bool checkFeasibility(double &ratio, bool show = false);
+    bool limitPlanarSpeed(double max_speed);
     void lengthenTime(const double &ratio);
 
     /* for performance evaluation */

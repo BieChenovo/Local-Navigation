@@ -95,6 +95,9 @@ namespace scan_planner
     ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, self_inflation_pub_;
     ros::Publisher guarded_plan_pub_;
     ros::Time guarded_request_stamp_;
+    Eigen::Vector3d guarded_requested_target_{Eigen::Vector3d::Zero()};
+    bool occupied_goal_adjusted_{false};
+    double goal_backtrack_m_{0.0};
     bool final_segment_{false};
     void publishGuardedPlan(const scan_planner::Bspline &spline, bool emergency);
 

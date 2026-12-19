@@ -11,6 +11,7 @@
 #include <tf/tf.h>
 
 #include "bspline_opt/uniform_bspline.h"
+#include "plan_manage/planar_velocity.h"
 #include "scan_planner/Bspline.h"
 
 namespace
@@ -45,8 +46,7 @@ double time_forward;
 double heading_error_threshold;
 double kp_pos;
 double kp_yaw;
-double max_vx;
-double max_vy;
+double max_vxy;
 double max_vyaw;
 double finish_dist;
 std::string body_pose_topic;
@@ -69,10 +69,16 @@ bool loadParams(const ros::NodeHandle &nh)
   ok &= loadRequiredParam(nh, "heading_error_threshold", heading_error_threshold);
   ok &= loadRequiredParam(nh, "kp_pos", kp_pos);
   ok &= loadRequiredParam(nh, "kp_yaw", kp_yaw);
-  ok &= loadRequiredParam(nh, "max_vx", max_vx);
-  ok &= loadRequiredParam(nh, "max_vy", max_vy);
+  ok &= loadRequiredParam(nh, "max_vxy", max_vxy);
   ok &= loadRequiredParam(nh, "max_vyaw", max_vyaw);
   ok &= loadRequiredParam(nh, "finish_dist", finish_dist);
+  if (ok && (!std::isfinite(max_vxy) || max_vxy <= 0.0 ||
+             !std::isfinite(max_vyaw) || max_vyaw <= 0.0 ||
+             !std::isfinite(heading_error_threshold) || heading_error_threshold <= 0.0))
+  {
+    ROS_ERROR("[closed_loop_controller] speed limits and heading threshold must be finite and positive.");
+    return false;
+  }
   if (ok && max_vyaw > kMaxVYawLimit)
   {
     ROS_WARN("[closed_loop_controller] cap max_vyaw %.3f to %.3f rad/s.", max_vyaw, kMaxVYawLimit);
@@ -93,14 +99,6 @@ double normalizeAngle(double angle)
 double clamp(double value, double min_value, double max_value)
 {
   return std::max(min_value, std::min(max_value, value));
-}
-
-Eigen::Vector2d clampNorm(const Eigen::Vector2d &value, double max_norm)
-{
-  const double norm = value.norm();
-  if (norm <= max_norm || norm < 1e-6)
-    return value;
-  return value / norm * max_norm;
 }
 
 double estimateDesiredYaw(double t_cur, const Eigen::Vector3d &pos_des)
@@ -233,13 +231,13 @@ void cmdCallback(const ros::TimerEvent &)
 
   Eigen::Vector2d pos_err(pos_des(0) - odom_pos(0), pos_des(1) - odom_pos(1));
   Eigen::Vector2d vel_ff(vel_des(0), vel_des(1));
-  Eigen::Vector2d vel_world = clampNorm(vel_ff + kp_pos * pos_err, std::max(max_vx, max_vy));
+  const Eigen::Vector2d vel_world = scan_planner::limitPlanarVelocity(vel_ff + kp_pos * pos_err, max_vxy);
 
   const double c = std::cos(odom_yaw);
   const double s = std::sin(odom_yaw);
   geometry_msgs::Twist cmd;
-  cmd.linear.x = clamp(c * vel_world(0) + s * vel_world(1), -max_vx, max_vx);
-  cmd.linear.y = clamp(-s * vel_world(0) + c * vel_world(1), -max_vy, max_vy);
+  cmd.linear.x = c * vel_world(0) + s * vel_world(1);
+  cmd.linear.y = -s * vel_world(0) + c * vel_world(1);
   cmd.angular.z = vyaw_cmd;
 
   if (exec_time >= traj_duration && pos_err.norm() < finish_dist)

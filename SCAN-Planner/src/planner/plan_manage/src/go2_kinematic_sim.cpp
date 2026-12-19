@@ -8,6 +8,7 @@
 #include <ros/ros.h>
 #include <tf/transform_broadcaster.h>
 #include <tf/transform_datatypes.h>
+#include "plan_manage/planar_velocity.h"
 
 namespace
 {
@@ -29,8 +30,7 @@ double vyaw_cmd = 0.0;
 double vx_world = 0.0;
 double vy_world = 0.0;
 
-double max_vx = 0.8;
-double max_vy = 0.5;
+double max_vxy = 0.75;
 double max_vyaw = kMaxVYawLimit;
 double cmd_timeout = 0.3;
 double sim_rate = 100.0;
@@ -68,8 +68,10 @@ void loadParamWithFallback(const ros::NodeHandle &nh, const std::string &private
 
 void cmdCallback(const geometry_msgs::TwistConstPtr &msg)
 {
-  vx_cmd = clamp(msg->linear.x, -max_vx, max_vx);
-  vy_cmd = clamp(msg->linear.y, -max_vy, max_vy);
+  const auto velocity = scan_planner::limitPlanarVelocity(
+      Eigen::Vector2d(msg->linear.x, msg->linear.y), max_vxy);
+  vx_cmd = velocity.x();
+  vy_cmd = velocity.y();
   vyaw_cmd = clamp(msg->angular.z, -max_vyaw, max_vyaw);
   last_cmd_time = ros::Time::now();
 }
@@ -147,8 +149,12 @@ int main(int argc, char **argv)
   ros::param::param("/init_y", y, 0.0);
   ros::param::param("/init_z", z, 0.3);
   nh.param("init_yaw", yaw, 0.0);
-  loadParamWithFallback(nh, "max_vx", "/closed_loop_controller/max_vx", max_vx, 0.8);
-  loadParamWithFallback(nh, "max_vy", "/closed_loop_controller/max_vy", max_vy, 0.5);
+  loadParamWithFallback(nh, "max_vxy", "/closed_loop_controller/max_vxy", max_vxy, 0.75);
+  if (!std::isfinite(max_vxy) || max_vxy <= 0.0)
+  {
+    ROS_ERROR("[Go2 kinematic sim] max_vxy must be finite and positive.");
+    return 1;
+  }
   loadParamWithFallback(nh, "max_vyaw", "/closed_loop_controller/max_vyaw", max_vyaw, kMaxVYawLimit);
   if (max_vyaw > kMaxVYawLimit)
   {

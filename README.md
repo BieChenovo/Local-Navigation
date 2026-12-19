@@ -1,4 +1,6 @@
-# Go2-1 局部导航
+# Go2-1 局部导航 · 平地初版
+
+**验证范围（2026-12-19）**　Go2-1 已在平地完成单点导航和连续目标实测。自主上下楼尚未通过验证。楼梯测试中出现过局部目标超出视距、候选轨迹偏离楼梯方向的问题。当前版本保留这两项已知限制，作为后续修改的对照。
 
 ROS1 Noetic 下的 SCAN-Planner Mode 3 连续导航。上层提交当前 `world` 坐标系中的单个地面目标或一组有序途经点。SCAN 滚动规划三维机身轨迹，跟踪器输出前进、横移和偏航速度。
 
@@ -20,7 +22,7 @@ SCAN-Planner → /scan_navigation/plan → Guard 校验 → 闭环跟踪器
 
 部署环境为 Ubuntu 20.04、ROS1 Noetic、Jetson Orin NX、Hesai XT16 和 Go2 机身 IMU。需要 catkin、Eigen3、PCL、OpenCV、Armadillo、yaml-cpp、TBB、Qt5、NumPy，以及 Noetic 的 pcl_ros、cv_bridge、RViz、robot_state_publisher、xacro、foxglove_bridge 等依赖。
 
-将本目录的 `SCAN-Planner/` 和 `elevator_lio_ws/` 分别部署到下表位置，更新已有工作区时保留个人改动。**本版新增 `scan_planner/GuardedPlan` 消息，升级后需重新编译 SCAN 并加载新环境。**
+将本目录的 `SCAN-Planner/` 和 `elevator_lio_ws/` 分别部署到下表位置，更新已有工作区时保留个人改动。**本版更新了 `scan_planner/GuardedPlan`，新增原始终点、占用回退标记与回退距离。更新后需重新编译 SCAN，并在新终端加载环境。**
 
 | 组件 | 路径 |
 | --- | --- |
@@ -66,7 +68,21 @@ rostopic echo -n 1 /LIO/odom_vehicle/pose/pose
 
 确认 `navi_mode=3`，初始状态为 `waiting`。**启动脚本默认 `enable_motion=true`，有效目标通过检查后自动执行，无需调用 `/scan_navigation/execute`。** 实机只由现场操作员发布任务，保持遥控器可接管。
 
-目标取当前点云中的地面或踏面 XYZ，单位为米。Guard 用 LIO 机身位姿生成起点，SCAN 为地面参考点加上 0.4 m 机身高度。例如踏面 `z=-0.07` 对应机身目标 `z=0.33`。LIO 重启后需重新选点。以下两种输入任选一种，将占位符替换为实测数值。
+在当前 `world` 点云中选地面坐标，单位为米。Guard 根据机身位姿补起点，SCAN 对地面点加 0.40 m 作为机身目标。平地上机身 Z 接近 0 时，地面 Z 通常接近 −0.40 m，具体以当次测量为准。LIO 重启后重新选点。
+
+### 交互式输入
+
+```bash
+python3 ~/yichenwang/SCAN-Planner/tools/goal.py
+```
+
+每行提交一个任务。单点用 `X Y Z`，多点用 `X1 Y1 Z1; X2 Y2 Z2`。将字母替换为本次实测值，最后一点是终点。**实机模式按回车即提交，通过校验后自动运动。** 等输入提示再次出现再提交下一行。若只检查输入格式，可在命令末尾加 `--dry-run`，此时不连接 ROS。
+
+`q` 或 `Ctrl+C` 只退出输入端，已提交的任务会继续。导航重启后重新打开输入端。
+
+### ROS 话题接口
+
+上层程序可直接发布下列消息。每次只用一个输入来源。
 
 **单个终点**用 `/scan_navigation/goal`。Guard 向 `/initial_path` 提交起点和终点，SCAN 在长段上自行插值。
 
@@ -85,7 +101,7 @@ rostopic pub -1 /scan_navigation/waypoints nav_msgs/Path \
 ]}"
 ```
 
-成功到达并完成收尾后，Guard 回到 `waiting`，可继续提交新任务。执行中提交不同的有效目标会替换本次任务，Guard 先结束当前跟踪、释放控制权，再按最新位姿重规划。任务不排队，重复提交相同目标不会重新计时。
+Guard 返回 `waiting` 表示可以接收新任务。到达和接管前的部分目标拒绝都会回到这个状态，结果以终端①和报告为准。执行中提交不同的有效目标会替换本次任务，Guard 先结束当前跟踪、释放控制权，再按最新位姿重规划。任务不排队，重复提交相同目标不会重新计时。
 
 ## 影子实验
 
@@ -106,31 +122,22 @@ rostopic echo /scan_navigation/shadow_cmd_vel
 
 ## 实机运行
 
-用户在现场手持遥控器可接管，确认机器人站稳、路线可通行后，手动执行启动、目标发布和停止操作。平地测试在终端①启动。
-
-```bash
-cd /home/unitree/yichenwang/SCAN-Planner
-bash tools/start_go2_navigation.sh enable_motion:=true check_goal_height:=false
-```
-
-终端②确认 `enable_motion=true`，选择目标并发布。`check_goal_height=false` 只让平地到达按 XY 误差判断，XYZ 规划与端点检查保持不变，目标 Z 仍需正确填写。
-
-楼梯或跨楼层实验需保留三维到达判定，启动时使用以下命令。
+现场操作员确认机器人站稳、平地路线开阔且终点有缓冲空间，手持遥控器可随时接管。终端①按默认的三维到达条件启动。
 
 ```bash
 cd /home/unitree/yichenwang/SCAN-Planner
 bash tools/start_go2_navigation.sh enable_motion:=true check_goal_height:=true
 ```
 
-这是现有实验入口。楼梯自主执行仍待实机验证。跟踪器输出 `Move(vx, vy, vyaw)`，没有 Z 速度或足端落点控制。
+终端②确认 `enable_motion=true` 后再提交任务。若平地实验只考察水平到达，可在启动时改用 `check_goal_height:=false`。Z 仍参与规划和轨迹检查。跟踪器向 SDK 提交 `Move(vx, vy, vyaw)`，没有独立的 Z 速度或足端落点控制。
 
-结束导航时，由用户在终端②执行停止命令。
+异常时优先用遥控器接管并确认实际停稳。结束导航时，由用户在终端②执行停止命令。
 
 ```bash
 rosservice call /scan_navigation/stop
 ```
 
-也可使用遥控接管或启动终端①的 `Ctrl+C`，并确认机器人停稳。终端②中 `rostopic echo` 的 `Ctrl+C` 只停止显示。
+终端①按 `Ctrl+C` 可结束整套启动程序。查看话题时按 `Ctrl+C` 只停止显示。
 
 调用 `/scan_navigation/stop` 会结束导航进程。实机执行中发生遥控接管、跟踪超时、反馈失效或紧急停止时，Guard 会尝试停止并恢复遥控，退出后整套 launch 随之结束。请现场确认停稳和控制权。切换方案前结束自己启动的上一套节点，避免重复占用雷达和 IMU。roslaunch 会启动或复用 11311 master。
 
@@ -149,26 +156,29 @@ Foxglove 桌面 App 使用 Foxglove WebSocket 连接 `ws://100.124.246.122:8765`
 rostopic echo /scan_navigation/status
 rostopic echo /scan_navigation/plan/local_target
 rostopic echo /scan_navigation/plan/final_segment
+rostopic echo /scan_navigation/plan/goal_backtrack_m
 rostopic delay -w 50 --tcpnodelay /LIO/odom_vehicle
 rostopic hz /LIO/odom_vehicle
 ```
 
 | 参数 | 默认值或行为 |
 | --- | --- |
-| 前后 / 横移 / 偏航速度上限 | 0.5 m/s / 0.4 m/s / 0.8 rad/s |
+| 集成启动的速度上限 | 规划水平合速度 0.90 m/s，控制水平合速度 1.00 m/s，偏航 0.80 rad/s |
 | 任务距离 | 无固定上限。相邻点之间（含起点）的水平间距至少 0.15 m |
-| 局部规划视距 | 3.5 m，随位姿滚动更新 |
+| 局部规划视距 | 沿参考轨迹累计 3.5 m。局部目标避障后可能超出视距，Guard 在距机身超过 4.0 m 时拒绝 |
+| 全局终点被占用 | 允许沿参考轨迹回退至多 0.50 m，以生效终点判断到达。报告保留原目标和生效目标 |
 | 位移保护 | 从跟踪起点计算，允许位移为 `max(3.7 m, 参考折线三维长度 + 1 m)` |
 | 跟踪时限 | 首次进入 `tracking` 后整项任务共用 60 秒，滚动重规划不重置 |
-| 到达条件 | 末段 XY 误差小于 0.15 m，连续 0.4 s。默认还要求 Z 误差小于 0.08 m |
+| 到达条件 | 末段水平误差小于 0.30 m，默认还要求高度误差小于 0.30 m，持续 0.4 s |
+| 轨迹校验 | 起点与机身的水平和高度偏差各小于 0.30 m。样条终点与规划目标的水平和高度偏差分别小于 0.15 m 和 0.08 m |
 | odom / cloud 数据年龄上限 | 1.0 s / 1.0 s，odom 超过 0.35 s 告警 |
 
-`max_goal_xy`、`max_goal_distance`、`max_trial_displacement` 默认均为 `0.0`，表示关闭固定上限。可分别设定水平总长、三维总长和起点位移上限。长任务仍受跟踪时限约束，按 0.5 m/s 直行 30 m 已需 60 秒。
+`max_goal_xy`、`max_goal_distance`、`max_trial_displacement` 默认均为 `0.0`，表示关闭固定上限。可分别设定水平总长、三维总长和起点位移上限。
 
-报告位于 `SCAN-Planner/runtime/logs/scan_navigation_tracking.json`，含结束原因和末帧 XY/Z 误差。历史试验在 `runtime/logs/navigation_trials/`，ROS 日志在 `runtime/logs/ros/`。
+在 `SCAN-Planner/runtime/logs/` 下查看 `scan_navigation_tracking.json` 的结束原因和到达误差。接管前被拒绝并返回等待的任务记录在 `scan_navigation_last_rejection.json`，历次试验在 `navigation_trials/`，ROS 日志在 `ros/`。
 
 ## 源码与许可证
 
-本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。当前版本通过 96 项 Mac 离线测试。ROS 构建、连续导航、实机停止与接管、楼梯通行仍待机端验证。
+本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 127 项 Python 离线测试、C++ 水平合速度测试及单点、多点输入检查。
 
 SCAN 来自 [wuyi2121/SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner)（Han Zheng、Zhe Chen、Yiwen Fu、Ming Yang、Tong Qin），遵循 [Apache-2.0](SCAN-Planner/LICENSE)。LIO 来自 [xiaofan4122/Elevator-LIO](https://github.com/xiaofan4122/Elevator-LIO)，保留 [GPL 许可证](elevator_lio_ws/src/Elevator-LIO/LICENSE)、[作者引用信息](elevator_lio_ws/src/Elevator-LIO/CITATION.cff) 和 [第三方声明](elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY_NOTICE.txt)。Go2 模型来自 [unitreerobotics/go2_urdf](https://github.com/unitreerobotics/go2_urdf)。

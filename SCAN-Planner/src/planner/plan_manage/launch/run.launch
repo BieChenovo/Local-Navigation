@@ -8,7 +8,8 @@
   <!-- 2: use keypoints to navigate in multi-floor scene -->
   <!-- 3: use reference path to follow and avoid obstacles -->
   <arg name="navi_mode" default="3"/>
-  <arg name="max_vel" default="0.75"/>
+  <arg name="max_vel" default="0.60"/>
+  <arg name="max_vxy" default="0.75"/>
   <arg name="sensor_type" default="lidar"/>
   <!-- Installed Elevator-LIO publishes /LIO/clouds_lidar in world coordinates. -->
   <arg name="cloud_is_world" default="true"/>
@@ -37,6 +38,7 @@
     <arg name="fy" value="$(eval 609.22021484375 if arg('is_real_world') else 387.229248046875)"/>
 
     <arg name="max_vel" value="$(arg max_vel)"/>
+    <arg name="max_vxy" value="$(arg max_vxy)"/>
     <arg name="is_real_world" value="$(arg is_real_world)"/>
     <arg name="navi_mode" value="$(arg navi_mode)" />
   </include>

@@ -1,5 +1,5 @@
 #include "bspline_opt/uniform_bspline.h"
-#include <ros/ros.h>
+#include <cmath>
 
 namespace scan_planner
 {
@@ -146,18 +146,15 @@ namespace scan_planner
     {
       Eigen::VectorXd vel = p_ * (P.col(i + 1) - P.col(i)) / (u_(i + p_ + 1) - u_(i + 1));
 
-      if (fabs(vel(0)) > enlarged_vel_lim || fabs(vel(1)) > enlarged_vel_lim ||
-          fabs(vel(2)) > enlarged_vel_lim)
+      const double speed = std::max(std::hypot(vel.x(), vel.y()), std::abs(vel.z()));
+      if (speed > enlarged_vel_lim)
       {
 
         if (show)
           cout << "[Check]: Infeasible vel " << i << " :" << vel.transpose() << endl;
         fea = false;
 
-        for (int j = 0; j < dimension; ++j)
-        {
-          max_vel = max(max_vel, fabs(vel(j)));
-        }
+        max_vel = max(max_vel, speed);
       }
     }
 
@@ -190,6 +187,36 @@ namespace scan_planner
     ratio = max(max_vel / limit_vel_, sqrt(fabs(max_acc) / limit_acc_));
 
     return fea;
+  }
+
+  bool UniformBspline::limitPlanarSpeed(double max_speed)
+  {
+    if (!std::isfinite(max_speed) || max_speed <= 0.0 || control_points_.rows() < 2 ||
+        p_ < 1 || control_points_.cols() <= p_ || u_.size() != m_ + 1 ||
+        !control_points_.allFinite() || !u_.allFinite())
+      return false;
+    for (int i = 1; i < u_.size(); ++i)
+      if (u_(i) <= u_(i - 1))
+        return false;
+
+    // Every velocity lies in the convex hull of the derivative control points.
+    // Bounding their XY norms covers the whole curve, including between samples.
+    const Eigen::MatrixXd velocities = getDerivativeControlPoints();
+    if (!velocities.allFinite())
+      return false;
+    double bound = 0.0;
+    for (int i = 0; i < velocities.cols(); ++i)
+      bound = std::max(bound, std::hypot(velocities(0, i), velocities(1, i)));
+    if (bound > max_speed)
+    {
+      // Stretch every span equally about t=0 of the trajectory. This preserves
+      // the full XYZ path and scales its velocities by the inverse time factor.
+      const double scale = bound / max_speed;
+      const double origin = u_(p_);
+      u_ = ((u_.array() - origin) * scale + origin).matrix();
+      interval_ *= scale;
+    }
+    return u_.allFinite() && std::isfinite(interval_) && std::isfinite(getTimeSum());
   }
 
   void UniformBspline::lengthenTime(const double &ratio)

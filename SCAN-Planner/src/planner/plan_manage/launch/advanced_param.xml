@@ -13,7 +13,8 @@
   <arg name="fy"/>
 
   <!-- public parameters -->
-  <arg name="max_vel" default="0.75"/>
+  <arg name="max_vel" default="0.60"/>
+  <arg name="max_vxy" default="0.75"/>
   <arg name="max_acc" default="0.5"/>
   <arg name="planning_horizon" default="3.5"/>
 
@@ -97,8 +98,7 @@
   <param name="closed_loop_controller/heading_error_threshold" value="0.8" type="double"/>
   <param name="closed_loop_controller/kp_pos" value="0.8" type="double"/>
   <param name="closed_loop_controller/kp_yaw" value="1.5" type="double"/>
-  <param name="closed_loop_controller/max_vx" value="$(arg max_vel)" type="double"/>
-  <param name="closed_loop_controller/max_vy" value="0.35" type="double"/>
+  <param name="closed_loop_controller/max_vxy" value="$(arg max_vxy)" type="double"/>
   <param name="closed_loop_controller/max_vyaw" value="1.0" type="double"/>
   <param name="closed_loop_controller/finish_dist" value="0.15" type="double"/>
 

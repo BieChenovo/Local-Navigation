@@ -6,7 +6,7 @@
   <arg name="rviz" default="false"/>
   <arg name="navi_mode" default="3"/>
   <arg name="foxglove" default="false"/>
-  <arg name="max_vel" default="0.75"/>
+  <arg name="max_vel" default="0.60"/>
   <!-- Display clipping only; does not change fusion or collision checking. -->
   <arg name="vis_height" default="0.3"/>
   <group if="$(arg start_inputs)">

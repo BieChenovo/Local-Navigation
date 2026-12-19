@@ -12,23 +12,24 @@
   <arg name="max_goal_distance" default="0.0"/>
   <arg name="max_trial_displacement" default="0.0"/>
   <arg name="velocity_topic" value="$(eval '/scan_navigation/cmd_vel' if arg('enable_motion') else '/scan_navigation/shadow_cmd_vel')"/>
-  <arg name="max_vx" default="0.5"/>
-  <arg name="max_vy" default="0.4"/>
+  <!-- Reference speed and closed-loop output have separate horizontal budgets. -->
+  <arg name="max_vel" default="0.90"/>
+  <arg name="max_vxy" default="1.00"/>
   <arg name="max_vyaw" default="0.8"/>
+  <arg name="heading_error_threshold" default="0.35"/>
   <include if="$(arg start_mapping)" file="/home/unitree/yichenwang/SCAN-Planner/tools/go2_hesai_mapping.launch">
     <arg name="navi_mode" value="3"/>
     <arg name="foxglove" value="true"/>
     <arg name="rviz" value="false"/>
-    <arg name="max_vel" value="$(arg max_vx)"/>
+    <arg name="max_vel" value="$(arg max_vel)"/>
   </include>
   <node pkg="scan_planner" type="closed_loop_controller" name="closed_loop_controller" output="screen" required="true">
     <remap from="planning/bspline" to="/scan_navigation/accepted_bspline"/>
     <remap from="planning/go2_execution_frozen" to="/scan_navigation/controller_frozen"/>
     <remap from="cmd_vel" to="$(arg velocity_topic)"/>
-    <param name="max_vx" value="$(arg max_vx)"/>
-    <param name="max_vy" value="$(arg max_vy)"/>
+    <param name="max_vxy" value="$(arg max_vxy)" type="double"/>
     <param name="max_vyaw" value="$(arg max_vyaw)"/>
-    <param name="heading_error_threshold" value="0.35"/>
+    <param name="heading_error_threshold" value="$(arg heading_error_threshold)" type="double"/>
     <param name="require_enable" value="true" type="bool"/>
   </node>
   <node pkg="scan_planner" type="go2_nav_guard.py" name="go2_nav_guard" output="screen" required="$(arg enable_motion)">
@@ -42,8 +43,7 @@
     <param name="max_goal_distance" value="$(arg max_goal_distance)" type="double"/>
     <param name="max_trial_displacement" value="$(arg max_trial_displacement)" type="double"/>
     <remap from="/scan_navigation/cmd_vel" to="$(arg velocity_topic)"/>
-    <param name="max_vx" value="$(arg max_vx)"/>
-    <param name="max_vy" value="$(arg max_vy)"/>
+    <param name="max_vxy" value="$(arg max_vxy)" type="double"/>
     <param name="max_vyaw" value="$(arg max_vyaw)"/>
   </node>
 </launch>

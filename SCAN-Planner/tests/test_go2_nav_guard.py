@@ -19,9 +19,16 @@ class GuardTests(unittest.TestCase):
         body = [.967530, .484415, -.092591]
         target = [1., .5, 0.]
         self.assertTrue(guard.at_goal(body, target, check_height=False))
-        self.assertFalse(guard.at_goal(body, target))
-        self.assertFalse(guard.at_goal([.7, .5, 0.], target, check_height=False))
+        self.assertTrue(guard.at_goal(body, target))
+        self.assertTrue(guard.at_goal([1., .5, -.31], target, check_height=False))
+        self.assertFalse(guard.at_goal([.69, .5, 0.], target, check_height=False))
         self.assertFalse(guard.at_goal([1., .5, math.nan], target, check_height=False))
+
+    def test_arrival_uses_horizontal_norm_and_independent_height(self):
+        target = [0., 0., 0.]
+        self.assertTrue(guard.at_goal([.2, -.2, -.29], target))
+        for body in ([.22, .22, 0.], [.30, 0., 0.], [0., 0., -.30]):
+            self.assertFalse(guard.at_goal(body, target))
 
     def test_xyz_arrival_requires_the_requested_height(self):
         self.assertFalse(guard.at_goal([1., .5, 0.], [1., .5, 1.]))
@@ -80,6 +87,8 @@ class GuardTests(unittest.TestCase):
         up = guard.trial_reference([0, 0, .4], [1.8, 0, .5], .4, 3.5)
         self.assertEqual(up['ground_endpoints'], [[0., 0., 0.], [1.8, 0., .5]])
         for z in (.71, 1.1):
+            self.assertTrue(guard.at_goal([1.8, 0, z], up['target_body']))
+        for z in (.59, 1.21):
             self.assertFalse(guard.at_goal([1.8, 0, z], up['target_body']))
         self.assertTrue(guard.at_goal([1.79, 0, .91], up['target_body']))
         down = guard.trial_reference([0, 0, .9], [1., 0, -.2], .4, 3.5)
@@ -125,19 +134,101 @@ class GuardTests(unittest.TestCase):
         spline = SimpleNamespace(pos_pts=points, knots=list(range(-3, 5)), order=3)
         request = guard.trial_reference([0,0,0], [1.,0.,.1], .4, 3.5)
         self.assertEqual(guard.validate_spline(spline, [0,0,0], request), 1.)
-        with self.assertRaisesRegex(ValueError, 'start or endpoint'):
-            guard.validate_spline(spline, [.3,0,0], request)
-        wrong_floor = dict(request, target_body=[1.,0.,.7])
-        with self.assertRaisesRegex(ValueError, 'start or endpoint'):
-            guard.validate_spline(spline, [0,0,0], wrong_floor)
+        for body in ([.2, -.2, .29], [.07565, .06013, .22302]):
+            self.assertEqual(guard.validate_spline(spline, body, request), 1.)
+        for body in ([.31, 0., 0.], [.22, .22, 0.], [0., 0., -.31]):
+            with self.assertRaisesRegex(ValueError, 'trajectory start mismatch: XY=.*Z='):
+                guard.validate_spline(spline, body, request)
+        for target in ([1., 0., .59], [1.2, 0., .5]):
+            with self.assertRaisesRegex(ValueError, 'trajectory endpoint mismatch: XY=.*Z='):
+                guard.validate_spline(spline, [0,0,0], dict(request, target_body=target))
         spline.knots[1] = spline.knots[0]
         with self.assertRaisesRegex(ValueError, 'knots'):
             guard.validate_spline(spline, [0,0,0], request)
 
-    def test_all_three_speed_limits_and_finite_validation(self):
-        self.assertEqual(guard.limited((2,-2,2),(.75,.35,1.)),(.75,-.35,1.))
-        self.assertEqual(guard.limited((.1,0,-.2),(.75,.35,1.)),(.1,0,-.2))
-        for cmd,caps in [((math.nan,0,0),(.75,.35,1)),((0,0,0),(0,.35,1)),((0,0,0),(math.inf,.35,1))]:
+    def test_planner_target_tolerance_is_independent_of_body_drift(self):
+        request = dict(target_body=[1., 0., 0.], horizon_m=3.5)
+        for x, z in ((1.2, 0.), (1., .09)):
+            bad = SimpleNamespace(x=x, y=0., z=z)
+            good = SimpleNamespace(x=1., y=0., z=0.)
+            for final, local in ((bad, good), (good, bad)):
+                plan = SimpleNamespace(emergency=False, final_segment=True,
+                                       requested_target=good, occupied_goal_adjusted=False, goal_backtrack_m=0.,
+                                       final_target=final, local_target=local)
+                with self.assertRaises(guard.GoalMismatch):
+                    guard.validate_plan(plan, [0., 0., 0.], request)
+
+    def test_occupied_goal_backtrack_uses_3d_path_distance_and_original_request(self):
+        request = dict(target_body=[3., -2., 0.])
+        raw = SimpleNamespace(x=3., y=-2., z=0.)
+        final = SimpleNamespace(x=2.75, y=-1.82, z=-.00348)
+        plan = SimpleNamespace(requested_target=raw, final_target=final, occupied_goal_adjusted=True,
+                               goal_backtrack_m=.31)
+        self.assertEqual(guard.plan_destination(plan, request), [2.75, -1.82, -.00348])
+        # Even if the two endpoints are close, the discarded path may exceed the budget.
+        for value in (.500001, 0., .1, -1., math.nan, math.inf):
+            plan.goal_backtrack_m = value
+            with self.assertRaises(guard.GoalMismatch):
+                guard.plan_destination(plan, request)
+        plan.goal_backtrack_m = .50
+        plan.final_target = SimpleNamespace(x=2.7, y=-2., z=-.4)
+        self.assertEqual(guard.plan_destination(plan, request), [2.7, -2., -.4])
+        plan.final_target.z = -.41
+        with self.assertRaises(guard.GoalMismatch):
+            guard.plan_destination(plan, request)
+        plan.final_target = final
+        plan.occupied_goal_adjusted = False
+        with self.assertRaises(guard.GoalMismatch):
+            guard.plan_destination(plan, request)
+        plan.occupied_goal_adjusted = True
+        plan.requested_target = final
+        with self.assertRaisesRegex(guard.GoalMismatch, 'reference'):
+            guard.plan_destination(plan, request)
+
+    def test_planning_and_tracking_speed_parameters(self):
+        root = Path(__file__).resolve().parents[1]
+        nav = ElementTree.parse(root/'tools/go2_navigation.launch')
+        for name, expected in [('max_vel', .90), ('max_vxy', 1.00),
+                               ('max_vyaw', .8), ('heading_error_threshold', .35)]:
+            self.assertEqual(float(nav.find(f"arg[@name='{name}']").get('default')), expected)
+        self.assertEqual(nav.find("include/arg[@name='max_vel']").get('value'), '$(arg max_vel)')
+        for node in ('closed_loop_controller', 'go2_nav_guard'):
+            params = {p.get('name'): p.get('value') for p in nav.findall(f"node[@name='{node}']/param")}
+            self.assertEqual(params['max_vxy'], '$(arg max_vxy)')
+            self.assertEqual(params['max_vyaw'], '$(arg max_vyaw)')
+            self.assertTrue({'max_vx', 'max_vy'}.isdisjoint(params))
+        for path in ('tools/go2_hesai_mapping.launch', 'src/planner/plan_manage/launch/run.launch',
+                     'src/planner/plan_manage/launch/advanced_param.xml'):
+            cfg = ElementTree.parse(root/path)
+            self.assertEqual(float(cfg.find("arg[@name='max_vel']").get('default')), .6)
+        for param in ('manager/max_vel', 'optimization/max_vel'):
+            self.assertEqual(cfg.find(f"node/param[@name='{param}']").get('value'), '$(arg max_vel)')
+
+    def test_xy_norm_and_independent_yaw_limit(self):
+        caps = (.75, .8)
+        for cmd in [(0,0,0), (.65,0,.2), (0,-.72,-.2), (.45,.60,0)]:
+            self.assertEqual(guard.limited(cmd, caps), cmd)
+        for degrees in range(0,360,5):
+            x, y = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+            vx, vy, yaw = guard.limited((2*x, 2*y, -1.5), caps)
+            self.assertAlmostEqual(vx, .75*x)
+            self.assertAlmostEqual(vy, .75*y)
+            self.assertEqual(yaw, -.8)
+        self.assertEqual(guard.limited((0,0,1.4), caps), (0,0,.8))
+
+    def test_navigation_speed_limit_allows_correction_and_scales_diagonals(self):
+        root = Path(__file__).resolve().parents[1]
+        nav = ElementTree.parse(root/'tools/go2_navigation.launch')
+        caps = tuple(float(nav.find(f"arg[@name='{n}']").get('default')) for n in ('max_vxy', 'max_vyaw'))
+        self.assertEqual(guard.limited((.95, 0., .1), caps), (.95, 0., .1))
+        x, y, yaw = guard.limited((1.2, -1.6, 1.), caps)
+        self.assertAlmostEqual(x, .6)
+        self.assertAlmostEqual(y, -.8)
+        self.assertEqual(yaw, .8)
+
+    def test_invalid_speed_limits_or_command(self):
+        for cmd,caps in [((math.nan,0,0),(.75,.8)),((0,0,0),(0,.8)),((0,0,0),(math.inf,.8)),
+                         ((0,0,0),(.75,-.1)), ((0,0,0),(.5,.4,.8)), ((1.6e308,1.6e308,0),(.75,.8))]:
             with self.assertRaises(ValueError): guard.limited(cmd,caps)
     def test_stalled_turn_and_translation(self):
         self.assertIn('rotation stalled',guard.motion_error([sample(0),sample(4)]))
@@ -163,7 +254,23 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(guard.feedback_error(1,[('odom',0,.4)],0,[0]*5,.3,[0]*3),'odom stale')
         self.assertEqual(guard.feedback_error(1,[('odom',1,.4)],1,[0]*5,.3,[0]*3),'remote takeover')
         self.assertEqual(guard.feedback_error(1,[('odom',1,.4)],0,[.2]*5,.3,[0]*3),'remote takeover')
-        self.assertEqual(guard.feedback_error(1,[('odom',1,.4)],0,[0]*5,.1,[0]*3),'posture guard')
+        self.assertIn('low SDK body height',guard.feedback_error(1,[('odom',1,.4)],0,[0]*5,.1,[0]*3))
         self.assertIsNone(guard.feedback_error(1,[('odom',1,.4)],0,[0]*5,.3,[0]*3))
+
+    def test_stair_pitch_and_independent_roll(self):
+        for pitch in (-31.44, -24.53, -18.57, 20.77, 30.19):
+            for roll in (.3, -.3):
+                self.assertIsNone(guard.feedback_error(1,[],0,[0]*5,.2,[roll,math.radians(pitch),0]))
+            for roll in (.301, -.301):
+                self.assertIn('roll limit',guard.feedback_error(1,[],0,[0]*5,.3,[roll,math.radians(pitch),0]))
+
+    def test_bad_sdk_posture_is_diagnosed(self):
+        for rpy in ([0,math.nan,0], [math.inf,0,0], [0,0,-math.inf], [0,0]):
+            self.assertIn('invalid SDK',guard.feedback_error(1,[],0,[0]*5,.3,rpy))
+        self.assertIn('invalid SDK',guard.feedback_error(1,[],0,[0]*5,math.nan,[0]*3))
+        from types import SimpleNamespace
+        state = SimpleNamespace(body_height=.21, imu_state=SimpleNamespace(rpy=[.31,math.nan,0]))
+        self.assertEqual(guard.sdk_posture(state, 123.0),
+                         dict(stamp=123.0,body_height_m=.21,rpy_rad=[.31,None,0.]))
 
 if __name__=='__main__':unittest.main()

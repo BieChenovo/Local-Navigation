@@ -318,6 +318,9 @@ namespace scan_planner
 
   bool SCANReplanFSM::adjustGlobalTargetIfOccupied()
   {
+    // Reset for each new global route. Mode 3 keeps the result across local replans.
+    occupied_goal_adjusted_ = false;
+    goal_backtrack_m_ = 0.0;
     auto map = planner_manager_->grid_map_;
     auto &global_data = planner_manager_->global_data_;
     const double duration = global_data.global_duration_;
@@ -332,6 +335,7 @@ namespace scan_planner
     if (final_occ <= 0)
       return true;
 
+    double backtrack_m = 0.0;
     for (int i = sample_num; i >= 0; --i)
     {
       const double t = duration * i / sample_num;
@@ -342,13 +346,16 @@ namespace scan_planner
       if (map->getInflateOccupancy(pt, estimateYawFromSegment(prev_pt, pt)) == 0)
       {
         const Eigen::Vector3d raw_end = end_pt_;
+        occupied_goal_adjusted_ = true;
+        goal_backtrack_m_ = backtrack_m;
         end_pt_ = pt;
         global_data.global_duration_ = t;
         global_data.last_progress_time_ = std::min(global_data.last_progress_time_, t);
-        ROS_WARN("[global target] Target [%.2f, %.2f, %.2f] is occupied; use backward collision-free point [%.2f, %.2f, %.2f].",
-                 raw_end(0), raw_end(1), raw_end(2), end_pt_(0), end_pt_(1), end_pt_(2));
+        ROS_WARN("[global target] Target [%.2f, %.2f, %.2f] is occupied; use backward collision-free point [%.2f, %.2f, %.2f]. Backtrack %.4f m.",
+                 raw_end(0), raw_end(1), raw_end(2), end_pt_(0), end_pt_(1), end_pt_(2), backtrack_m);
         return true;
       }
+      backtrack_m += (pt - prev_pt).norm();
     }
 
     ROS_ERROR("[global target] Target is occupied, and no collision-free point was found along the global trajectory.");
@@ -412,6 +419,7 @@ namespace scan_planner
         // A new guarded request is issued only with tracking disabled. Never
         // continue a previous, possibly frozen spline. Preserve the ID counter.
         guarded_request_stamp_ = msg->header.stamp;
+        guarded_requested_target_ = waypoints.back();
         planner_manager_->local_data_.start_time_ = ros::Time(0);
         replan_fail_count_ = 0;
         changeFSMExecState(GEN_NEW_TRAJ, "GUARD");
@@ -913,6 +921,11 @@ namespace scan_planner
     if (guarded_request_stamp_.isZero()) return;
     scan_planner::GuardedPlan plan;
     plan.request_stamp = guarded_request_stamp_;
+    plan.requested_target.x = guarded_requested_target_.x();
+    plan.requested_target.y = guarded_requested_target_.y();
+    plan.requested_target.z = guarded_requested_target_.z();
+    plan.occupied_goal_adjusted = occupied_goal_adjusted_;
+    plan.goal_backtrack_m = goal_backtrack_m_;
     plan.emergency = emergency;
     plan.final_segment = final_segment_ && !emergency;
     plan.final_target.x = end_pt_.x();
