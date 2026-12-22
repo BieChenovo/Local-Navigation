@@ -118,15 +118,25 @@ class GuardTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             guard.trial_reference([0,0,.4], [0.,0,0], .4, 3.5, via=[(1e308,0,0)])
 
-    def test_three_meter_spline_can_pass_but_range_escape_cannot(self):
+    def test_interior_control_points_must_be_finite_without_a_radius_cutoff(self):
         request = guard.trial_reference([0,0,0], [3.,0,0.6], .4, 3.5)
         points = [SimpleNamespace(x=x, y=0., z=x/3) for x in (0.,0.,0.,1.,2.,3.,3.,3.)]
         spline = SimpleNamespace(pos_pts=points, knots=list(range(-3,9)), order=3)
         self.assertEqual(guard.validate_spline(spline, [0,0,0], request), 5.)
-        with self.assertRaisesRegex(ValueError, 'trial area'):
-            guard.validate_spline(spline, [0,0,0], request, max_radius=2.5)
-        spline.pos_pts[4] = SimpleNamespace(x=4., y=0., z=0.)
-        with self.assertRaisesRegex(ValueError, 'trial area'):
+        spline.pos_pts[4].x = 4.35
+        self.assertEqual(guard.validate_spline(spline, [0,0,0], request), 5.)
+        for x in (math.inf, -math.inf, math.nan):
+            spline.pos_pts[4].x = x
+            with self.subTest(x=x), self.assertRaisesRegex(ValueError, 'finite'):
+                guard.validate_spline(spline, [0,0,0], request)
+
+    def test_extended_end_control_point_must_still_match_curve_endpoint(self):
+        request = guard.trial_reference([0,0,0], [3.975,0.,-.4], .4, 3.5)
+        points = [SimpleNamespace(x=x, y=0., z=0.) for x in (0.,0.,0.,1.,2.,3.61,3.975,4.34)]
+        spline = SimpleNamespace(pos_pts=points, knots=list(range(-3,9)), order=3)
+        self.assertEqual(guard.validate_spline(spline, [0,0,0], request), 5.)
+        spline.pos_pts[-2].x += .3
+        with self.assertRaisesRegex(ValueError, 'trajectory endpoint mismatch'):
             guard.validate_spline(spline, [0,0,0], request)
 
     def test_uniform_spline_must_match_current_body_and_xyz_goal(self):

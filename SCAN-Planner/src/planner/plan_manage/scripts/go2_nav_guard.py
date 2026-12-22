@@ -173,11 +173,8 @@ def at_goal(body, target, check_height=True):
     return within_position(body, target, BODY_XY_M, BODY_Z_M if check_height else None)
 
 
-def validate_spline(msg, body, request, max_radius=3.5, local_target=None):
-    # A rolling horizon moves with the measured body, never with an old command.
+def validate_spline(msg, body, request, *, local_target=None):
     points = [coordinates(p) for p in msg.pos_pts]
-    if any(distance(p, body) > max_radius for p in points):
-        raise ValueError('trajectory leaves local trial area')
     if any(a >= b for a, b in zip(msg.knots, msg.knots[1:])):
         raise ValueError('tracker requires strictly increasing SCAN knots')
     # Evaluate the actual curve endpoints; uniform spline control points can extend past them.
@@ -234,13 +231,9 @@ def validate_plan(plan, body, request):
         raise GoalMismatch('incorrect final segment target')
     if not plan.final_segment and distance(local, body) < .1:
         raise ValueError('degenerate rolling target')
-    # getLocalTarget samples the reference discretely. Allow a bounded overshoot
-    # and the end control points of a non-clamped cubic beyond the local goal.
-    horizon = request['horizon_m']
-    if distance(local, body) > horizon + .5:
-        raise ValueError('local target outside SCAN horizon margin')
-    duration = validate_spline(plan.spline, body, request, horizon + .7,
-                               target if plan.final_segment else local)
+    # SCAN can shift the rolling target along the reference to avoid occupancy.
+    duration = validate_spline(plan.spline, body, request,
+                               local_target=target if plan.final_segment else local)
     return duration, target
 
 

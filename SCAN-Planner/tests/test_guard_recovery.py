@@ -541,7 +541,7 @@ class RecoveryTests(unittest.TestCase):
     def test_invalid_plan_or_emergency_never_reaches_tracker(self):
         for bad in [lambda: h.segment(0., 3.5, False, emergency=True),
                     lambda: h.segment(0., 3.5, False, final=point(8.)),
-                    lambda: h.segment(0., 4.5, False), lambda: h.segment(.5, 3.5, False),
+                    lambda: h.segment(0., .05, False), lambda: h.segment(.5, 3.5, False),
                     lambda: h.segment(0., 3.5, True)]:
             h = Harness(end=1., plans=False)
             h.at(.1, lambda: h.goal(9., z=-.4))
@@ -560,6 +560,25 @@ class RecoveryTests(unittest.TestCase):
         h.run()
         self.assertIn('unconfirmed',h.shutdown_reason)
         self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))),1)
+
+    def test_rolling_replan_accepts_extended_control_point_and_matching_endpoint(self):
+        h = Harness(end=.7, plans=False, motion=False)
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        h.at(.2, lambda: h.segment(0., 4.5, False, duration=9.))
+
+        def replan():
+            # The cubic ends at 3.65 m but its last control point is at 4.25 m.
+            msg = NS(start_time=Stamp(1000+h.now), traj_id=2, order=3,
+                     pos_pts=[point(x=x) for x in (0., 0., 0., 1., 2., 3.05, 3.65, 4.25)],
+                     knots=list(range(-3, 9)))
+            h.plan(msg, local=point(3.65))
+
+        h.at(.4, replan)
+        h.run()
+        self.assertEqual([c['local_target'] for c in h.trace['accepted_curves']],
+                         [[4.5, 0., 0.], [3.65, 0., 0.]])
+        self.assertEqual(len(h.outputs['/scan_navigation/accepted_bspline']), 2)
+        self.assertFalse(h.sdk_calls)
 
     def test_rolling_segment_must_match_its_own_xyz_even_for_flat_arrival(self):
         h = Harness(end=.8, plans=False, motion=False, params_override={'~check_goal_height':False})

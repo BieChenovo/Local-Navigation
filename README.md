@@ -1,6 +1,6 @@
 # Go2-1 局部导航 · 平地初版
 
-**验证范围（2026-12-19）**　Go2-1 已在平地完成单点导航和连续目标实测。自主上下楼尚未通过验证。楼梯测试中出现过局部目标超出视距、候选轨迹偏离楼梯方向的问题。当前版本保留这两项已知限制，作为后续修改的对照。
+**验证范围**　2026-12-19 的平地初版已在 Go2-1 完成单点导航和连续目标实测。本次 Guard 距离检查调整已通过离线测试，尚未实机验证。自主上下楼仍待验证，楼梯测试曾出现轨迹偏离楼梯方向的问题。
 
 ROS1 Noetic 下的 SCAN-Planner Mode 3 连续导航。上层提交当前 `world` 坐标系中的单个地面目标或一组有序途经点。SCAN 滚动规划三维机身轨迹，跟踪器输出前进、横移和偏航速度。
 
@@ -165,12 +165,12 @@ rostopic hz /LIO/odom_vehicle
 | --- | --- |
 | 集成启动的速度上限 | 规划水平合速度 0.90 m/s，控制水平合速度 1.00 m/s，偏航 0.80 rad/s |
 | 任务距离 | 无固定上限。相邻点之间（含起点）的水平间距至少 0.15 m |
-| 局部规划视距 | 沿参考轨迹累计 3.5 m。局部目标避障后可能超出视距，Guard 在距机身超过 4.0 m 时拒绝 |
+| 局部规划视距 | 沿参考轨迹累计约 3.5 m 选点，遇到占用可前后调整。Guard 不按局部目标或样条控制点距机身的半径拒绝轨迹 |
 | 全局终点被占用 | 允许沿参考轨迹回退至多 0.50 m，以生效终点判断到达。报告保留原目标和生效目标 |
 | 位移保护 | 从跟踪起点计算，允许位移为 `max(3.7 m, 参考折线三维长度 + 1 m)` |
 | 跟踪时限 | 首次进入 `tracking` 后整项任务共用 60 秒，滚动重规划不重置 |
 | 到达条件 | 末段水平误差小于 0.30 m，默认还要求高度误差小于 0.30 m，持续 0.4 s |
-| 轨迹校验 | 起点与机身的水平和高度偏差各小于 0.30 m。样条终点与规划目标的水平和高度偏差分别小于 0.15 m 和 0.08 m |
+| 轨迹校验 | 起点与机身的水平和高度偏差各小于 0.30 m。样条终点与规划目标的水平和高度偏差分别小于 0.15 m 和 0.08 m。端点校验不能证明整条曲线无碰撞或均在已观测区域内 |
 | odom / cloud 数据年龄上限 | 1.0 s / 1.0 s，odom 超过 0.35 s 告警 |
 
 `max_goal_xy`、`max_goal_distance`、`max_trial_displacement` 默认均为 `0.0`，表示关闭固定上限。可分别设定水平总长、三维总长和起点位移上限。
@@ -179,6 +179,6 @@ rostopic hz /LIO/odom_vehicle
 
 ## 源码与许可证
 
-本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 127 项 Python 离线测试、C++ 水平合速度测试及单点、多点输入检查。
+本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 129 项 Python 离线测试、C++ 水平合速度测试及单点、多点输入检查。
 
 SCAN 来自 [wuyi2121/SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner)（Han Zheng、Zhe Chen、Yiwen Fu、Ming Yang、Tong Qin），遵循 [Apache-2.0](SCAN-Planner/LICENSE)。LIO 来自 [xiaofan4122/Elevator-LIO](https://github.com/xiaofan4122/Elevator-LIO)，保留 [GPL 许可证](elevator_lio_ws/src/Elevator-LIO/LICENSE)、[作者引用信息](elevator_lio_ws/src/Elevator-LIO/CITATION.cff) 和 [第三方声明](elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY_NOTICE.txt)。Go2 模型来自 [unitreerobotics/go2_urdf](https://github.com/unitreerobotics/go2_urdf)。
