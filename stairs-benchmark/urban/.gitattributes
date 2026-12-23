@@ -1,0 +1,8 @@
+# Preserve the exact exporter bytes (including OBJ line endings) for SHA256SUMS.
+assets/*.obj binary
+assets/index.html linguist-generated=true
+*.json text eol=lf
+*.html text eol=lf
+*.usdc binary
+*.rrd binary
+SHA256SUMS text eol=lf

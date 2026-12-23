@@ -1,0 +1,1818 @@
+[
+  {
+    "index": 1,
+    "id": "S01",
+    "slug": "home_plain",
+    "title": "住宅 · 窄直梯",
+    "kind": "straight",
+    "flights": [
+      16
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.16,
+    "refs": [
+      "home",
+      "timber"
+    ],
+    "obj": "S01_home_plain.obj",
+    "usd": "S01_home_plain.usdc",
+    "sha256": "7b37a44926c89f2b052dd50d2efd86914fe15cc45639eebd8fc176ee7cbdb0b0",
+    "usd_sha256": "9ce092a3c2fed0daf7427bbbc0474d5fc707d772a134765826d3c71aea0a4a72",
+    "height_m": 2.8,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.1875,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.1875,
+          0.0,
+          2.8
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 17,
+      "max_error_mm": 0.0,
+      "triangles": 1148,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 2,
+    "id": "S02",
+    "slug": "public_plain",
+    "title": "公共楼 · 宽直梯",
+    "kind": "straight",
+    "flights": [
+      18
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.2,
+    "refs": [
+      "hospital",
+      "iron"
+    ],
+    "obj": "S02_public_plain.obj",
+    "usd": "S02_public_plain.usdc",
+    "sha256": "e7cc4a9a84df784e7276654ba6e780e970005f4ce390152759b8298ea4fc135b",
+    "usd_sha256": "e7fcd38a9091448604295801a0b05133f96f3e9cca0d8160e206e4e234cd5e37",
+    "height_m": 2.7,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.92,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.92,
+          0.0,
+          2.7
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 19,
+      "max_error_mm": 0.0,
+      "triangles": 1340,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 3,
+    "id": "L01",
+    "slug": "flat_corner",
+    "title": "住宅 · 紧凑直角平台",
+    "kind": "L",
+    "flights": [
+      8,
+      9
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.1,
+    "refs": [
+      "timber",
+      "home"
+    ],
+    "obj": "L01_flat_corner.obj",
+    "usd": "L01_flat_corner.usdc",
+    "sha256": "b4aedf9984ab3e00c5e793685413c8419559640e24315ad85f9a01f18b4c6f58",
+    "usd_sha256": "b92f4f4bb242a946193c3c05c1d0e08a02dc263f20972cb41e02a4ff8027a9f7",
+    "height_m": 2.975,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.6275,
+          -2.11,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          1.9775,
+          1.76,
+          2.975
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 18,
+      "max_error_mm": 0.0,
+      "triangles": 1312,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 4,
+    "id": "L02",
+    "slug": "clinic_corner",
+    "title": "医院 · 深平台与加宽出口",
+    "kind": "L",
+    "flights": [
+      11,
+      12
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.05,
+    "refs": [
+      "clinic",
+      "hospital"
+    ],
+    "depth": 2.9,
+    "exit_width": 2.45,
+    "obj": "L02_clinic_corner.obj",
+    "usd": "L02_clinic_corner.usdc",
+    "sha256": "9ed5b4acc8bde39ef710204fc78b0c540d5bc4abb22d62b2797de87789d881f0",
+    "usd_sha256": "43f0e3085af72d5c88d4d361d730c8ee6c68217cb66a9197c118a9282c606287",
+    "height_m": 3.45,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.2,
+          -2.81,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          2.875,
+          2.935,
+          3.45
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 24,
+      "max_error_mm": 0.0,
+      "triangles": 1740,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 5,
+    "id": "L03",
+    "slug": "kite_corner",
+    "title": "住宅 · 三扇步转角",
+    "kind": "fan",
+    "flights": [
+      8,
+      3,
+      7
+    ],
+    "rise": 0.17,
+    "tread": 0.26,
+    "width": 1.05,
+    "refs": [
+      "home",
+      "timber"
+    ],
+    "degrees": 90,
+    "inner": 0.105,
+    "square": true,
+    "obj": "L03_kite_corner.obj",
+    "usd": "L03_kite_corner.usdc",
+    "sha256": "789723dd40ec6032f95949ed312dc641453a7000366acbe374a65091812e715a",
+    "usd_sha256": "c1d9c724796280c07f91d61143a366cc1380a9224893dddad4597fe6768291b8",
+    "height_m": 3.06,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.7675,
+          -1.8825,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          2.1425,
+          1.5075,
+          3.06
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 25,
+      "max_error_mm": 0.0,
+      "triangles": 1636,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 6,
+    "id": "L04",
+    "slug": "gallery_corner",
+    "title": "展厅 · 六扇步圆角",
+    "kind": "fan",
+    "flights": [
+      9,
+      6,
+      9
+    ],
+    "rise": 0.155,
+    "tread": 0.315,
+    "width": 1.6,
+    "refs": [
+      "iron",
+      "mall"
+    ],
+    "degrees": 90,
+    "inner": 0.55,
+    "obj": "L04_gallery_corner.obj",
+    "usd": "L04_gallery_corner.usdc",
+    "sha256": "a12d5635567f65eecb79d0286cf6bce54df3e4364ed50f98eeabbb0e908fd3c6",
+    "usd_sha256": "39c19fc23f40b60ed7c30d37534f3579a3b831f0be55651d1d3ebbca183d4f76",
+    "height_m": 3.72,
+    "up": [
+      {
+        "surface_xyz": [
+          -2.6425,
+          -2.585,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          2.7425,
+          2.485,
+          3.72
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 37,
+      "max_error_mm": 0.0,
+      "triangles": 2316,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 7,
+    "id": "U01",
+    "slug": "tenement",
+    "title": "公寓 · 紧凑折返梯",
+    "kind": "U",
+    "flights": [
+      9,
+      9
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.16,
+    "refs": [
+      "clutter",
+      "hospital"
+    ],
+    "gap": 0.16,
+    "depth": 1.3,
+    "obj": "U01_tenement.obj",
+    "usd": "U01_tenement.usdc",
+    "sha256": "2da14f013edec5bd21b46a2675e5366e05e6317ad79912f35169814a3e2db236",
+    "usd_sha256": "d48bb2f76c5b1eef488b577dccc7b50e753e7934d132740e0fc30467d6b571c7",
+    "height_m": 3.15,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.86,
+          -0.66,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -1.86,
+          0.66,
+          3.15
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 19,
+      "max_error_mm": 0.0,
+      "triangles": 1450,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 8,
+    "id": "U02",
+    "slug": "inpatient",
+    "title": "病房楼 · 纵深平台大梯井",
+    "kind": "U",
+    "flights": [
+      12,
+      12
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.1,
+    "refs": [
+      "ward",
+      "clinic"
+    ],
+    "gap": 0.92,
+    "depth": 2.7,
+    "obj": "U02_inpatient.obj",
+    "usd": "U02_inpatient.usdc",
+    "sha256": "a9fde02dc70701cd5bfbd123df9269ea9221ed004becb7712d0759ead3998665",
+    "usd_sha256": "72fcdfb998eae897a704022055d23529f342ebb4f303564c699e962e4d9b8ba3",
+    "height_m": 3.6,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.26,
+          -1.51,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -3.26,
+          1.51,
+          3.6
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 25,
+      "max_error_mm": 0.0,
+      "triangles": 1858,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 9,
+    "id": "U03",
+    "slug": "six_kites",
+    "title": "住宅 · 连续六扇步折返",
+    "kind": "fan",
+    "flights": [
+      8,
+      6,
+      8
+    ],
+    "rise": 0.17,
+    "tread": 0.255,
+    "width": 1,
+    "refs": [
+      "timber",
+      "home"
+    ],
+    "degrees": 180,
+    "inner": 0.14,
+    "square": true,
+    "obj": "U03_six_kites.obj",
+    "usd": "U03_six_kites.usdc",
+    "sha256": "e3ff8330946029f93f980abe51ecfc9d02718d1dac3a24ccc57348c8897ff53a",
+    "usd_sha256": "4e5c640bf887e3a292a310ba72cf3974165247d097ad4374648bd03f3040ede8",
+    "height_m": 3.74,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.74,
+          -0.64,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -1.485,
+          0.64,
+          3.74
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 35,
+      "max_error_mm": 0.0,
+      "triangles": 1692,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 10,
+    "id": "U04",
+    "slug": "courtyard",
+    "title": "庭院 · 两次直角转弯",
+    "kind": "court",
+    "flights": [
+      9,
+      8,
+      10
+    ],
+    "rise": 0.15,
+    "tread": 0.305,
+    "width": 1.55,
+    "refs": [
+      "court",
+      "iron"
+    ],
+    "obj": "U04_courtyard.obj",
+    "usd": "U04_courtyard.usdc",
+    "sha256": "2d43f3f64bd9785005ae5e26735edb4b77b58178e825305c96b24f83411a9b06",
+    "usd_sha256": "2328282ce7ac1c6441c469c9eb4ee602ad6fc05905d3ea5108bdfaec2bb8b60a",
+    "height_m": 4.05,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.9925,
+          -1.8425,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -2.2975,
+          1.8425,
+          4.05
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 28,
+      "max_error_mm": 0.0,
+      "triangles": 2024,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000191
+    }
+  },
+  {
+    "index": 11,
+    "id": "C01",
+    "slug": "loft_spiral",
+    "title": "阁楼 · 中柱悬挑整圈",
+    "kind": "spiral",
+    "flights": [
+      17
+    ],
+    "rise": 0.18,
+    "tread": null,
+    "width": 1.02,
+    "refs": [
+      "central",
+      "loft"
+    ],
+    "degrees": 360,
+    "inner": 0.14,
+    "obj": "C01_loft_spiral.obj",
+    "usd": "C01_loft_spiral.usdc",
+    "sha256": "cbd39e96de9b22ac7ef81b9a2fc4cf3780d448070142c63c43059d186a5f0785",
+    "usd_sha256": "0c96ef52d22bb79f3890dcc6ea0be0722525aea509c5090c3ffb52c8f3a58bdb",
+    "height_m": 3.06,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.2,
+          -0.65,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          1.2,
+          -0.65,
+          3.06
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 50,
+      "max_error_mm": 0.0,
+      "triangles": 2712,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 12,
+    "id": "C02",
+    "slug": "tower_spiral",
+    "title": "塔楼 · 超一圈螺旋梯",
+    "kind": "spiral",
+    "flights": [
+      25
+    ],
+    "rise": 0.17,
+    "tread": null,
+    "width": 1.24,
+    "refs": [
+      "loft",
+      "central"
+    ],
+    "degrees": 480,
+    "inner": 0.22,
+    "obj": "C02_tower_spiral.obj",
+    "usd": "C02_tower_spiral.usdc",
+    "sha256": "65ff5973b4f8d4e39b3a71e78264ac0f98c2d5acd12c73dca9705c8194331372",
+    "usd_sha256": "8f07365b1e7103b074df13fb7f7ea4b427953a4f1973c13cb9944a8c097aa05f",
+    "height_m": 4.25,
+    "up": [
+      {
+        "surface_xyz": [
+          -0.88,
+          -1.3293265,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          0.4474613,
+          0.969904,
+          4.25
+        ],
+        "yaw_deg": 300.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 74,
+      "max_error_mm": 0.0,
+      "triangles": 3848,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 13,
+    "id": "C03",
+    "slug": "mall_sweep",
+    "title": "商场 · 大半径弧梯",
+    "kind": "arc",
+    "flights": [
+      22
+    ],
+    "rise": 0.155,
+    "tread": null,
+    "width": 2.3,
+    "refs": [
+      "mall",
+      "iron"
+    ],
+    "degrees": 120,
+    "inner": 2.05,
+    "obj": "C03_mall_sweep.obj",
+    "usd": "C03_mall_sweep.usdc",
+    "sha256": "a71870962eeeaf6a5e29cb268eb0b44c6063faefe0212a01809655d5d81a3a2c",
+    "usd_sha256": "8df338f6f419dd047f1e516d07fe5c8446d5da3cbeabd21bdd08199d945e3b42",
+    "height_m": 3.41,
+    "up": [
+      {
+        "surface_xyz": [
+          -2.325,
+          -3.0218265,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          1.0462813,
+          2.817404,
+          3.41
+        ],
+        "yaw_deg": 300.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 65,
+      "max_error_mm": 0.0,
+      "triangles": 3020,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 14,
+    "id": "C04",
+    "slug": "rotunda",
+    "title": "中庭 · 半圆环梯",
+    "kind": "arc",
+    "flights": [
+      25
+    ],
+    "rise": 0.15,
+    "tread": null,
+    "width": 1.93,
+    "refs": [
+      "mall",
+      "museum"
+    ],
+    "degrees": 180,
+    "inner": 1.5,
+    "obj": "C04_rotunda.obj",
+    "usd": "C04_rotunda.usdc",
+    "sha256": "8d45f08660e2c4864e160044d284bf2ad7d7a7a0efb151a8bdb68f2afef87917",
+    "usd_sha256": "01cd27b1dc04057080a89888420aa1ff9b46e8938d103e95bb37d56edc0d8fa3",
+    "height_m": 3.75,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.865,
+          -2.465,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -1.865,
+          2.465,
+          3.75
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 74,
+      "max_error_mm": 0.0,
+      "triangles": 3452,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 15,
+    "id": "P01",
+    "slug": "transfer",
+    "title": "换乘站 · 双梯段直通平台",
+    "kind": "split",
+    "flights": [
+      13,
+      13
+    ],
+    "rise": 0.15,
+    "tread": 0.315,
+    "width": 3,
+    "refs": [
+      "platform",
+      "yabe"
+    ],
+    "depth": 2.4,
+    "obj": "P01_transfer.obj",
+    "usd": "P01_transfer.usdc",
+    "sha256": "bf48649a2de44526459915a05f94a6e5d79cbf52d8ef36934e8945b68f542314",
+    "usd_sha256": "8e8cad8b18c5283bd97dbe582ca25ae937cfbbe4d8a3641d0cb4ebb44b3cf23b",
+    "height_m": 3.9,
+    "up": [
+      {
+        "surface_xyz": [
+          -6.18,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          6.18,
+          0.0,
+          3.9
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 28,
+      "max_error_mm": 0.0,
+      "triangles": 1876,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 16,
+    "id": "P02",
+    "slug": "concourse",
+    "title": "站厅 · 三段两处休息平台",
+    "kind": "split",
+    "flights": [
+      10,
+      10,
+      10
+    ],
+    "rise": 0.15,
+    "tread": 0.315,
+    "width": 3.2,
+    "refs": [
+      "platform",
+      "hospital"
+    ],
+    "depth": 2,
+    "obj": "P02_concourse.obj",
+    "usd": "P02_concourse.usdc",
+    "sha256": "dc1a4f83a7464799dd711bda622f954c63890f085484a9c80073e4ca4579a691",
+    "usd_sha256": "b5db1b7b1936290ef82ab4600fc4c2e4f3bc894a91dea7276a5a35de2ee99de3",
+    "height_m": 4.5,
+    "up": [
+      {
+        "surface_xyz": [
+          -7.4525,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          7.4525,
+          0.0,
+          4.5
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 32,
+      "max_error_mm": 0.0,
+      "triangles": 2196,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000191
+    }
+  },
+  {
+    "index": 17,
+    "id": "P03",
+    "slug": "museum",
+    "title": "博物馆 · 对称双出口",
+    "kind": "fork",
+    "flights": [
+      11,
+      12
+    ],
+    "rise": 0.155,
+    "tread": 0.315,
+    "width": 3.2,
+    "refs": [
+      "fork",
+      "museum"
+    ],
+    "exit_width": 1.75,
+    "obj": "P03_museum.obj",
+    "usd": "P03_museum.usdc",
+    "sha256": "7b46ba2a40e19fdabb589d0605daa6253c08359812d8be13fe1acdb9e4bff4b8",
+    "usd_sha256": "0ad2ce71032e90087f40fa4286f375042146dc37b3144de0d34b46957b0160c6",
+    "height_m": 3.565,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.0,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          2.625,
+          -6.765,
+          3.565
+        ],
+        "yaw_deg": 90.0
+      },
+      {
+        "surface_xyz": [
+          2.625,
+          6.765,
+          3.565
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 36,
+      "max_error_mm": 0.0,
+      "triangles": 2740,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 18,
+    "id": "P04",
+    "slug": "auditorium",
+    "title": "学校 · 中间通道与双侧看台",
+    "kind": "bleachers",
+    "flights": [
+      18
+    ],
+    "rise": 0.15,
+    "tread": 0.325,
+    "width": 1.56,
+    "refs": [
+      "campus",
+      "school"
+    ],
+    "seat": 2.1,
+    "obj": "P04_auditorium.obj",
+    "usd": "P04_auditorium.usdc",
+    "sha256": "5e3d3d4ea4073b4113e59c5ad0a65640a49064235b19090d0b7ee84e931c1d74",
+    "usd_sha256": "d92a8ec8ca8d97c4e8f9cd0e247f9c9a3e840e2de40b1437b30ec9f9c0450798",
+    "height_m": 2.7,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.9625,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.9625,
+          0.0,
+          2.7
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 37,
+      "max_error_mm": 0.0,
+      "triangles": 1488,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 19,
+    "id": "R01",
+    "slug": "central_ramp",
+    "title": "地铁 · 两侧台阶夹中央推行坡",
+    "kind": "lanes",
+    "flights": [
+      18
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 4.2,
+    "refs": [
+      "metro",
+      "yabe"
+    ],
+    "bands": [
+      [
+        -0.52,
+        0.52
+      ]
+    ],
+    "divide": true,
+    "obj": "R01_central_ramp.obj",
+    "usd": "R01_central_ramp.usdc",
+    "sha256": "63236eea7ad22e37d87dfeea0fe021b3ef5a63a18883d6a7008c7b0a7959ebbe",
+    "usd_sha256": "06266e1b938142e1538b95a187a1a759dd04df84f1f3937125d5aff222bf89cd",
+    "height_m": 2.7,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.92,
+          1.31,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "left"
+      },
+      {
+        "surface_xyz": [
+          -3.92,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "ramp"
+      },
+      {
+        "surface_xyz": [
+          -3.92,
+          -1.31,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "right"
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.92,
+          1.31,
+          2.7
+        ],
+        "yaw_deg": 180.0,
+        "channel": "left"
+      },
+      {
+        "surface_xyz": [
+          3.92,
+          0.0,
+          2.7
+        ],
+        "yaw_deg": 180.0,
+        "channel": "ramp"
+      },
+      {
+        "surface_xyz": [
+          3.92,
+          -1.31,
+          2.7
+        ],
+        "yaw_deg": 180.0,
+        "channel": "right"
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 71,
+      "max_error_mm": 0.000221,
+      "triangles": 2024,
+      "obj_max_error_mm": 0.000221,
+      "usd_max_error_mm": 0.000258
+    }
+  },
+  {
+    "index": 20,
+    "id": "R02",
+    "slug": "bike_channel",
+    "title": "地下通道 · 单侧窄推车槽",
+    "kind": "lanes",
+    "flights": [
+      17
+    ],
+    "rise": 0.155,
+    "tread": 0.31,
+    "width": 2.25,
+    "refs": [
+      "bike",
+      "yabe"
+    ],
+    "bands": [
+      [
+        0.72,
+        0.97
+      ]
+    ],
+    "obj": "R02_bike_channel.obj",
+    "usd": "R02_bike_channel.usdc",
+    "sha256": "3fc338a344bcba3d8548495a52a7b38d6a83fa93a5ba3c59177e71f516a4269b",
+    "usd_sha256": "772a491df5033b35235d601450b4b8867ed1d4752606796ea19787b981278924",
+    "height_m": 2.635,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.68,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "main"
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.68,
+          0.0,
+          2.635
+        ],
+        "yaw_deg": 180.0,
+        "channel": "main"
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 65,
+      "max_error_mm": 0.000244,
+      "triangles": 544,
+      "obj_max_error_mm": 0.000244,
+      "usd_max_error_mm": 0.000257
+    }
+  },
+  {
+    "index": 21,
+    "id": "R03",
+    "slug": "dual_strips",
+    "title": "车站 · 双侧连续坡带",
+    "kind": "lanes",
+    "flights": [
+      20
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 3.6,
+    "refs": [
+      "paired",
+      "bike"
+    ],
+    "bands": [
+      [
+        -1.68,
+        -1.21
+      ],
+      [
+        1.21,
+        1.68
+      ]
+    ],
+    "obj": "R03_dual_strips.obj",
+    "usd": "R03_dual_strips.usdc",
+    "sha256": "8c41ce446daa82294fec666f522b67f7fc5de4341ab4107f5f7edc2cb4f01ae0",
+    "usd_sha256": "6cf88a3962c6b167d9f630d92db554d317dbed5b37ae659d111e9f6847390cf2",
+    "height_m": 3.0,
+    "up": [
+      {
+        "surface_xyz": [
+          -4.24,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "main"
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          4.24,
+          0.0,
+          3.0
+        ],
+        "yaw_deg": 180.0,
+        "channel": "main"
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 121,
+      "max_error_mm": 0.000164,
+      "triangles": 1028,
+      "obj_max_error_mm": 0.000164,
+      "usd_max_error_mm": 0.000195
+    }
+  },
+  {
+    "index": 22,
+    "id": "R04",
+    "slug": "cross_slope",
+    "title": "广场 · 斜穿阶梯的坡道",
+    "kind": "diagonal",
+    "flights": [
+      14
+    ],
+    "rise": 0.135,
+    "tread": 0.42,
+    "width": 8.2,
+    "refs": [
+      "plaza",
+      "ramp"
+    ],
+    "offset": 2.95,
+    "band": 1.4,
+    "obj": "R04_cross_slope.obj",
+    "usd": "R04_cross_slope.usdc",
+    "sha256": "dda96704c5d32b681848c419a461ad91cf40a66ca9ccb6d10c64d6b3ecfcb53b",
+    "usd_sha256": "6dca1e295500ed2a716b3750bfa9a3b83f48bcc85ca36656157dbe54afae513b",
+    "height_m": 1.89,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.93,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "main"
+      },
+      {
+        "surface_xyz": [
+          -3.93,
+          -2.95,
+          0.0
+        ],
+        "yaw_deg": 0.0,
+        "channel": "ramp"
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.93,
+          0.0,
+          1.89
+        ],
+        "yaw_deg": 180.0,
+        "channel": "main"
+      },
+      {
+        "surface_xyz": [
+          3.93,
+          2.95,
+          1.89
+        ],
+        "yaw_deg": 180.0,
+        "channel": "ramp"
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 48,
+      "max_error_mm": 0.000158,
+      "triangles": 448,
+      "obj_max_error_mm": 0.000158,
+      "usd_max_error_mm": 0.000182
+    }
+  },
+  {
+    "index": 23,
+    "id": "R05",
+    "slug": "mid_ramp",
+    "title": "通道 · 台阶接缓坡再接台阶",
+    "kind": "ramp_break",
+    "flights": [
+      9,
+      10
+    ],
+    "rise": 0.15,
+    "tread": 0.305,
+    "width": 2.16,
+    "refs": [
+      "ramp",
+      "plaza"
+    ],
+    "depth": 2.8,
+    "lift": 0.38,
+    "obj": "R05_mid_ramp.obj",
+    "usd": "R05_mid_ramp.usdc",
+    "sha256": "06ceb741e973ecb42e591c11c5d4afed8b7ae63d34fd714cde55617403b8e017",
+    "usd_sha256": "018cb6c5277314cc163c14c8ccca9dd81e1e788c5b86754f2763ba44a8cb7de6",
+    "height_m": 3.23,
+    "up": [
+      {
+        "surface_xyz": [
+          -5.1925,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          5.1925,
+          0.0,
+          3.23
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 22,
+      "max_error_mm": 0.0,
+      "triangles": 1456,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  },
+  {
+    "index": 24,
+    "id": "O01",
+    "slug": "cartons",
+    "title": "住宅 · 错侧堆放纸箱",
+    "kind": "cargo",
+    "flights": [
+      16
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.16,
+    "refs": [
+      "clutter",
+      "boxes"
+    ],
+    "items": [
+      [
+        4,
+        -1,
+        0.38,
+        0.46
+      ],
+      [
+        8,
+        1,
+        0.32,
+        0.31
+      ],
+      [
+        12,
+        -1,
+        0.39,
+        0.54
+      ]
+    ],
+    "obj": "O01_cartons.obj",
+    "usd": "O01_cartons.usdc",
+    "sha256": "2090366e35dde31f872f228c8e1fed17a965a36b61e70998737ee00ef2698264",
+    "usd_sha256": "677a1a00a111fc1cd1623e61940ec808b8870779cb0f843e990baa0a2edd288f",
+    "height_m": 2.8,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.1875,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.1875,
+          0.0,
+          2.8
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 20,
+      "max_error_mm": 0.0,
+      "triangles": 1196,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000105
+    }
+  },
+  {
+    "index": 25,
+    "id": "O02",
+    "slug": "bags",
+    "title": "公共楼 · 行李占用中线",
+    "kind": "cargo",
+    "flights": [
+      18
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.2,
+    "refs": [
+      "boxes",
+      "clutter"
+    ],
+    "items": [
+      [
+        5,
+        0,
+        0.49,
+        0.61
+      ],
+      [
+        12,
+        0,
+        0.37,
+        0.45
+      ]
+    ],
+    "obj": "O02_bags.obj",
+    "usd": "O02_bags.usdc",
+    "sha256": "e876c4e6752b568a77c9bf85173d301b72637fed99dec7436487d39444e68bd2",
+    "usd_sha256": "d4bf5fda70f9aed032cb3f4e965029285963a10fce46c9a2237edaae3963cce1",
+    "height_m": 2.7,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.92,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.92,
+          0.0,
+          2.7
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 21,
+      "max_error_mm": 0.0,
+      "triangles": 1372,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 26,
+    "id": "O03",
+    "slug": "cupboard",
+    "title": "公寓 · 平台鞋柜缩窄转弯区",
+    "kind": "U",
+    "flights": [
+      9,
+      9
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.16,
+    "refs": [
+      "clutter",
+      "hospital"
+    ],
+    "gap": 0.16,
+    "depth": 1.3,
+    "cabinet": true,
+    "obj": "O03_cupboard.obj",
+    "usd": "O03_cupboard.usdc",
+    "sha256": "80369498d100fadf5c356d1936db6ea3aa7dab037de8c7083d2ec508bdd4f5d7",
+    "usd_sha256": "09e563bd440cbafe3348530cc13d1f8818094aa6e3dfcf402d33c2afad8eddff",
+    "height_m": 3.15,
+    "up": [
+      {
+        "surface_xyz": [
+          -1.86,
+          -0.66,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          -1.86,
+          0.66,
+          3.15
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 20,
+      "max_error_mm": 0.0,
+      "triangles": 1466,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 27,
+    "id": "O04",
+    "slug": "planters",
+    "title": "医院 · 平台花盆与转角盲区",
+    "kind": "L",
+    "flights": [
+      11,
+      12
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.05,
+    "refs": [
+      "clinic",
+      "alley"
+    ],
+    "depth": 2.9,
+    "exit_width": 2.45,
+    "pots": true,
+    "obj": "O04_planters.obj",
+    "usd": "O04_planters.usdc",
+    "sha256": "57f743b4c764cc040ceb20e697c788226e9240f1b9715264e742229c0ed523ad",
+    "usd_sha256": "0c45838a4337892ce83dcffaaf33acacb8116fd905fa14d844f41c1ec258e611",
+    "height_m": 3.45,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.2,
+          -2.81,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          2.875,
+          2.935,
+          3.45
+        ],
+        "yaw_deg": 270.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 26,
+      "max_error_mm": 0.0,
+      "triangles": 1932,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 28,
+    "id": "O05",
+    "slug": "divided",
+    "title": "车站 · 双排中间扶手分流",
+    "kind": "rails",
+    "flights": [
+      19
+    ],
+    "rise": 0.155,
+    "tread": 0.315,
+    "width": 4.8,
+    "refs": [
+      "platform",
+      "yabe"
+    ],
+    "obj": "O05_divided.obj",
+    "usd": "O05_divided.usdc",
+    "sha256": "d1ce838ccea099dcba061ba1707bbbec88ce5dc8dd45275c3cf1ae1746e3c137",
+    "usd_sha256": "122b3f5e29ab99325f7aebc9a159c76279647c3e4f3362a42b845ca0762ce7a1",
+    "height_m": 2.945,
+    "up": [
+      {
+        "surface_xyz": [
+          -4.035,
+          -0.88,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          4.035,
+          -0.88,
+          2.945
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 20,
+      "max_error_mm": 0.0,
+      "triangles": 2476,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000105
+    }
+  },
+  {
+    "index": 29,
+    "id": "I01",
+    "slug": "repairs",
+    "title": "旧楼 · 单级抬高后补偿",
+    "kind": "irregular",
+    "flights": [
+      16
+    ],
+    "rise": 0.175,
+    "tread": 0.265,
+    "width": 1.16,
+    "refs": [
+      "cobble",
+      "home"
+    ],
+    "rise_delta": {
+      "6": 0.036,
+      "7": -0.036
+    },
+    "obj": "I01_repairs.obj",
+    "usd": "I01_repairs.usdc",
+    "sha256": "fc17a7ae1ac100aa27604c058053b6f06eb1df4d22fd9db15cdd64f42c2c2dd7",
+    "usd_sha256": "aa5bc60eb6efe0adf93aa93c0267386d922813d1e310ce1ce91c75834569da88",
+    "height_m": 2.8,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.1875,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.1875,
+          0.0,
+          2.8
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 17,
+      "max_error_mm": 0.0,
+      "triangles": 1148,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 30,
+    "id": "I02",
+    "slug": "alley",
+    "title": "旧巷 · 连续不等高",
+    "kind": "irregular",
+    "flights": [
+      18
+    ],
+    "rise": 0.15,
+    "tread": 0.32,
+    "width": 2.2,
+    "refs": [
+      "cobble",
+      "alley"
+    ],
+    "rise_delta": {
+      "3": -0.024,
+      "4": 0.016,
+      "6": 0.028,
+      "8": -0.031,
+      "11": 0.03,
+      "12": -0.019,
+      "14": -0.022,
+      "15": 0.022
+    },
+    "obj": "I02_alley.obj",
+    "usd": "I02_alley.usdc",
+    "sha256": "73d7860584dfa8cd8b24eed689136789216b6d889ec0eedb3e2c618a94dfbd91",
+    "usd_sha256": "67c9a6fbb1117ca25a02e881755ab54e656afa515ea4bf0cca594ff78ef67cec",
+    "height_m": 2.7,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.92,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.92,
+          0.0,
+          2.7
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 19,
+      "max_error_mm": 0.0,
+      "triangles": 1340,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 9.5e-05
+    }
+  },
+  {
+    "index": 31,
+    "id": "I03",
+    "slug": "garden",
+    "title": "山地 · 不等深庭院石阶",
+    "kind": "irregular",
+    "flights": [
+      17
+    ],
+    "rise": 0.155,
+    "tread": 0.36,
+    "width": 1.38,
+    "refs": [
+      "stone",
+      "alley"
+    ],
+    "depths": [
+      0.34,
+      0.41,
+      0.32,
+      0.48,
+      0.3,
+      0.38,
+      0.27,
+      0.49,
+      0.3,
+      0.43,
+      0.36,
+      0.28,
+      0.45,
+      0.4,
+      0.31,
+      0.36
+    ],
+    "obj": "I03_garden.obj",
+    "usd": "I03_garden.usdc",
+    "sha256": "d0c5e464a1ab7c747f7e38f2b6754e95b0a81ca4814cbf4235f22749dcde22fd",
+    "usd_sha256": "23a01971939e403bcf7692060b1a670d5fbcc9d6a1c4cbf047014950204a5f18",
+    "height_m": 2.635,
+    "up": [
+      {
+        "surface_xyz": [
+          -4.14,
+          0.0,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          4.14,
+          0.0,
+          2.635
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 18,
+      "max_error_mm": 0.0,
+      "triangles": 1160,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000105
+    }
+  },
+  {
+    "index": 32,
+    "id": "I04",
+    "slug": "taper",
+    "title": "山巷 · 渐窄偏移踏步",
+    "kind": "taper",
+    "flights": [
+      18
+    ],
+    "rise": 0.16,
+    "tread": 0.31,
+    "width": 1.86,
+    "refs": [
+      "alley",
+      "stone"
+    ],
+    "top_width": 1.04,
+    "drift": 0.54,
+    "obj": "I04_taper.obj",
+    "usd": "I04_taper.usdc",
+    "sha256": "cfc1c96d448ee49e994d2f976599d39eb2759e8959b82a20dc771a88c7a1757e",
+    "usd_sha256": "2d5cc3e707694ace362fb4449b27dde688d1f4403f96ae92e149b18ac26ed5e5",
+    "height_m": 2.88,
+    "up": [
+      {
+        "surface_xyz": [
+          -3.835,
+          -0.065,
+          0.0
+        ],
+        "yaw_deg": 0.0
+      }
+    ],
+    "down": [
+      {
+        "surface_xyz": [
+          3.835,
+          0.475,
+          2.88
+        ],
+        "yaw_deg": 180.0
+      }
+    ],
+    "checks": {
+      "components": 1,
+      "probes": 19,
+      "max_error_mm": 0.0,
+      "triangles": 336,
+      "obj_max_error_mm": 0.0,
+      "usd_max_error_mm": 0.000114
+    }
+  }
+]

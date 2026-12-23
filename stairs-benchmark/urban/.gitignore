@@ -1,0 +1,5 @@
+# Only the static gallery recording belongs in Git, not experiment replays.
+!/assets/urban-v2.rrd
+/build-new/
+/lib/
+__pycache__/
