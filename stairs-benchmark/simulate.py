@@ -18,6 +18,7 @@ parser = argparse.ArgumentParser()
 parser.set_defaults(video=False)
 parser.add_argument("--scene", type=Path, required=True)
 parser.add_argument("--seed", type=int, required=True)
+parser.add_argument("--live", action="store_true")
 parser.add_argument("--direction", choices=["up", "down"], required=True)
 parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--speed", type=float, default=0.80)
@@ -130,6 +131,12 @@ def drive(env):
         )
 
     rows = [state()]
+    viewer = None
+    if args.live:
+        from viewer import Viewer
+
+        viewer = Viewer(out, flight.describe(), list(robot.joint_names))
+        viewer.frame(0.0, rows[0])
     actions = []
     frames = []
     commands = []
@@ -163,6 +170,8 @@ def drive(env):
                 print("early stop, dropping post-reset pose", tick, flush=True)
                 break
             rows.append(state())
+            if viewer is not None:
+                viewer.frame((tick + 1) * dt, rows[-1])
             pos = rows[-1]["xyz"]
             if tick % 50 == 49:
                 print(f"{(tick + 1) * dt:.2f}s", pos, flush=True)
@@ -200,6 +209,8 @@ def drive(env):
     )
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print("RESULT", json.dumps(summary), flush=True)
+    if viewer is not None:
+        viewer.close(summary)
 
 
 try:

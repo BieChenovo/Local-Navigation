@@ -25,6 +25,7 @@ def run():
     p.add_argument("--direction", choices=["up", "down", "both"], default="both")
     p.add_argument("--speed", type=float, default=0.8)
     p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--live", action="store_true", help="stream to loopback Rerun relay")
     args = p.parse_args()
     if not 0 < args.speed <= 2 or not 0 <= args.seed < 2**31:
         p.error("expected 0 < speed <= 2 m/s and a nonnegative 31-bit seed")
@@ -64,6 +65,7 @@ def run():
             for f in sorted(HERE.glob("*.py"))
         },
         directions=directions,
+        live=args.live,
         seed=args.seed,
         speed=args.speed,
         status="running",
@@ -98,6 +100,8 @@ def run():
                 "--seed",
                 str(args.seed),
             ]
+            if args.live:
+                cmd.append("--live")
             print(f"{flight.id}: {way} → {dest / way}", flush=True)
             with (dest / f"{way}.log").open("x") as log:
                 subprocess.run(

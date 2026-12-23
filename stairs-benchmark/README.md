@@ -36,3 +36,36 @@ MUJOCO_GL=egl python render.py /data/runs/straight-001/up --out /data/runs/strai
 ```
 
 运行记录不提交到 Git，释放云实例前另外备份需要的原始轨迹与清单。
+
+## Rerun：在浏览器查看实时仿真或已有轨迹（可选）
+
+1. 在 GPU 主机上激活上述环境，运行以下命令。服务仅监听服务器的回环地址，保留此终端，或在自己的 tmux 会话中运行。不要把这两个端口暴露在公网上。
+
+```bash
+uv pip install -r requirements-viewer.txt
+bash viewer.sh
+```
+
+2. 在 Mac 新开终端（将最后的 SSH 别名换成实际服务器，可另加 `-p 端口`）。只要 SSH 隧道和服务器仍在运行，就能打开 [Rerun Web Viewer](http://127.0.0.1:9090/?url=rerun%2Bhttp%3A%2F%2F127.0.0.1%3A9876%2Fproxy)。关闭隧道不会终止仿真。
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:9090:127.0.0.1:9090 -L 127.0.0.1:9876:127.0.0.1:9876 gpu-host
+```
+
+3. 在 GPU 主机另一个终端激活环境，按需选用：
+
+```bash
+# 边仿真边查看，仍以本次输出的 NPZ 和评分为准
+python benchmark.py --live --out /data/runs/live-003
+# 或者从已有轨迹载入网页，不启动 Isaac Lab、不重跑物理
+python viewer.py /data/runs/straight-001/up
+python viewer.py /data/runs/straight-001/down
+# 或者离线导出独立 RRD，不需要启动 viewer.sh
+python viewer.py /data/runs/straight-001/up --rrd /data/runs/up.rrd
+rerun rrd verify /data/runs/up.rrd
+```
+
+在 Recordings 中选择方向，沿 sim_time 拖动。青色曲线为机身轨迹，足端颜色对应 FL/FR/RL/RR 四足竖向力；同时显示俯仰（抬头为正）、横滚、侧移 Y 和高度 Z。网格为静态数据，随时间更新各连杆位姿。渲染及网络会影响墙钟耗时，不能用播放速度评价性能。
+
+Rerun 服务只做临时缓存（256 MiB），重启或缓存淘汰后可从 NPZ 重新载入。单独导出的 RRD 内含机器人外观数据，文件通常比 NPZ 大；仅在需要独立查看时导出，用匹配版本的 Rerun 打开。换 GPU 时重新激活运行环境、启动服务并更换 SSH 目标即可，不必重新建模。
