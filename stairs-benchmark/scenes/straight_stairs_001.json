@@ -1,0 +1,8 @@
+{
+  "id": "straight_stairs_001",
+  "rises": 8,
+  "rise": 0.15,
+  "tread": 0.3,
+  "width": 2,
+  "landing": 3
+}
