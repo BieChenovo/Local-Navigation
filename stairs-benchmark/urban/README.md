@@ -4,7 +4,7 @@
 
 ## 恢复固定场景集
 
-从 GitHub 检出本次实验选定的提交，进入 `local_navigation/stairs-benchmark/urban/`。无需云盘、GPU、Git LFS 或重新生成模型，使用 Git 中的预生成资产即可。
+从 Local-Navigation 仓库检出本次实验选定的提交，从仓库根目录进入 `stairs-benchmark/urban/`。无需云盘、GPU、Git LFS 或重新生成模型，使用 Git 中的预生成资产即可。
 
 ~~~sh
 # Linux；macOS 可用 shasum -a 256 -c SHA256SUMS

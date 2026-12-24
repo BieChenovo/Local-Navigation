@@ -1,4 +1,26 @@
-# Go2-1 局部导航 · 平地初版
+# Local Navigation · Go2 局部导航
+
+本仓库负责把地面目标或途经点转换为机器人运动：定位与建图、局部轨迹规划、跟踪和运动保护。任务决策和导航评测由上层项目负责。两者通过目标和状态接口衔接，部署本仓库不需要克隆上层项目。
+
+| 目录 | 用途 |
+| --- | --- |
+| [SCAN-Planner](SCAN-Planner/) | 规划、轨迹跟踪、导航保护、启动脚本与测试 |
+| [elevator_lio_ws](elevator_lio_ws/) | Elevator-LIO 工作区，ROS 包为 `lio` |
+| [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
+| [stairs-benchmark](stairs-benchmark/) | [Urban Stairs v1](stairs-benchmark/urban/) 的 32 个固定场景、资产校验与 Go2 直梯自检 |
+
+### 获取代码与离线检查
+
+```bash
+git clone git@github.com:BieChenovo/Local-Navigation.git
+cd Local-Navigation
+(cd stairs-benchmark/urban && sha256sum -c SHA256SUMS)  # macOS 用 shasum -a 256 -c SHA256SUMS
+(cd SCAN-Planner/tests && python3 -m unittest test_3d_goal test_go2_nav_guard test_goal_terminal test_guard_recovery)
+```
+
+离线检查不连接机器人。只查看楼梯时，直接用浏览器打开 `stairs-benchmark/urban/assets/index.html`。实机部署和 SCAN 楼梯评测属于不同环节，场景库不代表实机通过率。
+
+## Go2-1 实机导航
 
 **验证范围**　2026-12-19 的平地初版已在 Go2-1 完成单点导航和连续目标实测。本次 Guard 距离检查调整已通过离线测试，尚未实机验证。自主上下楼仍待验证，楼梯测试曾出现轨迹偏离楼梯方向的问题。
 
@@ -11,12 +33,6 @@ SCAN-Planner → /scan_navigation/plan → Guard 校验 → 闭环跟踪器
 跟踪速度 → go2_nav_guard → Go2 SDK（实机）
 跟踪速度 → /scan_navigation/shadow_cmd_vel（影子）
 ```
-
-| 目录 | 用途 |
-| --- | --- |
-| `SCAN-Planner/` | 规划、轨迹跟踪、nav_guard、启动脚本与测试 |
-| `elevator_lio_ws/` | 个人 LIO 工作区，ROS 包为 `lio` |
-| `go2_control/` | 控制接口参考源码，当前导航不启动它 |
 
 ## 部署与编译
 

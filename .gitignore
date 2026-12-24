@@ -17,5 +17,22 @@
 *.pyc
 .DS_Store
 
+# Private settings, caches and weights previously excluded at the parent root.
+.env
+.env.local
+auth.json
+.runtime/
+.cache/
+.pytest_cache/
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+*.sif
+*.gs.ply
+*.navmesh
+tmp/
+*.py[cod]
+
 # Package build metadata is source, even where an upstream ignore uses *.txt.
 !**/CMakeLists.txt

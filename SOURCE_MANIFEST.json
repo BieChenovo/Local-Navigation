@@ -645,7 +645,7 @@
     "go2_control/scripts/check_shared.sh": "0d3e16fcf7d3873ad785f8a58ad0994493f6e3773f7c71c4d5954f3456387fe9",
     "go2_control/scripts/install_shared.sh": "308b770d5bd68c209516dc62c87f3efdd87e04204be98312e34b6d75bbd79530"
   },
-  "documentation_policy": "Only local_navigation/README.md is included as Markdown. Third-party notices are preserved as text.",
+  "documentation_policy": "The Go2 source snapshot is documented in README.md. Third-party notices are preserved as text. The separate stairs-benchmark/ assets have their own documentation and checksums.",
   "renamed_files": {
     "elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY_NOTICE.txt": "elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY.md"
   }
