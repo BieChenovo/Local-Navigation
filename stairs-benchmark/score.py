@@ -1,4 +1,4 @@
-"""Success protocol v1. The final hold must last two seconds; test its last second."""
+"""Straight-flight smoke test. The final hold lasts two seconds; test its last second."""
 
 import numpy as np
 from scipy.spatial.transform import Rotation

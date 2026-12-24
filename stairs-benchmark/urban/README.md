@@ -1,6 +1,6 @@
-# Urban stairs v2 | Go2 楼梯几何库
+# Urban Stairs v1 | Go2 楼梯评测场景集
 
-这是可重新生成的静态地形，不是已跑完的机器人实验。与早期直梯版并存。26 项图片参考见 references.md；参考结构，不标称实测尺寸，不构成建筑设计依据。几何以接触和通行空间为主，不模拟具体建筑装饰、摩擦差异或会移动的物件。
+首个正式版本固定为 8 类、32 个场景。这里提供可重新生成的静态地形，不包含机器人实验结果。26 项图片参考见 [references.md](references.md)；参考结构，不标称实测尺寸，不构成建筑设计依据。几何以接触和通行空间为主，不模拟具体建筑装饰、摩擦差异或会移动的物件。
 
 ## 恢复固定场景集
 
@@ -18,7 +18,7 @@ sha256sum -c SHA256SUMS
 ## 看模型
 
 - 用浏览器打开 assets/index.html。缩略图由导出的 USD 网格计算，已嵌入 HTML；仅点外部参考时需联网。
-- 将 assets/urban-v2.rrd 拖入 Rerun 0.29.2，选择 Go2-urban-v2 / Urban stairs | geometry, not episodes，在 scene_index 从 1 切到 32。青色 UP 和紫色 DOWN 标记起点，绿色为坡面，橙红为障碍。标记为方便观察上抬 9 cm，应取清单中的地面坐标。
+- 将 [urban-v1.rrd](assets/urban-v1.rrd) 拖入 Rerun 0.29.2，选择 `Go2-urban-v1` / Urban stairs | geometry, not episodes，在 scene_index 从 1 切到 32。青色 UP 和紫色 DOWN 标记起点，绿色为坡面，橙红为障碍。标记为方便观察上抬 9 cm，应取清单中的地面坐标。
 - 推荐对照 03/05 (L01 平台 vs L03 三扇步)、07/09 (U01 平台 vs U03 六扇步)、12 (C02 480° 螺旋)、19 (R01 双梯夹坡)、22 (R04 斜穿坡道)、01/24/29 (S01 常规、O01 错侧障碍、I01 局部级高差)。
 
 ## 导入与实验设计
@@ -32,9 +32,9 @@ up、down 是两个方向的备选起点列表；surface_xyz 为地面点，yaw_
 在独立 Python 环境下，修改 cases.json 的参数，特殊形状及采样点在 geometry.py。实测 Python 3.12、manifold3d 3.3.2、numpy 2.5.5、trimesh 5.2.6、rtree 1.4.1、rerun-sdk 0.29.2、OpenUSD 的 pxr（此机由 usd-exchange 提供）。生成图录另需 open3d 0.20.0 和 Pillow 13.0.0。预生成文件无需这些 Python 依赖。
 
     python export.py --out build-new
-    rerun rrd verify build-new/urban-v2.rrd
+    rerun rrd verify build-new/urban-v1.rrd
     python gallery.py build-new
 
-使用新输出目录，避免旧缩略图缓存。原 AutoDL 环境须先加载工程环境，并将 v2 下的 lib 加到 PYTHONPATH；该机 gallery.py 使用 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libstdc++.so.6 解决 C++ 库兼容。新增类型还应检查 gallery.py、atlas.html 的分类、来源及图例。
+使用新输出目录，避免旧缩略图缓存。原 AutoDL 环境须先加载工程环境，并将资产工作目录下的 lib 加到 PYTHONPATH；该机 gallery.py 使用 LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libstdc++.so.6 解决 C++ 库兼容。新增类型还应检查 gallery.py、atlas.html 的分类、来源及图例。
 
 validate.py 对源网格、读回的 OBJ 和 USD 检查闭合、方向、单连通体、重复或退化面、总高和局部表面高度（误差限 0.1 mm），螺旋梯还采样检查重叠处净空。清单附每个文件的 SHA-256 及检测结果。几何校验不替代 PhysX 碰撞、Go2 上下楼或 SCAN 实验。

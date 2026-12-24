@@ -203,7 +203,7 @@ def drive(env):
         joints=list(robot.joint_names),
         policy_sha256=sha,
         stairs=flight.describe(),
-        protocol="straight-v1",
+        protocol="straight-smoke",
         controller="mixed-82500",
         mesh_sha256=hashlib.sha256((out / "stairs.obj").read_bytes()).hexdigest(),
     )

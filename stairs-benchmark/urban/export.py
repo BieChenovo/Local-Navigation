@@ -85,7 +85,7 @@ def preview(file):
     import rerun as rr
     import rerun.blueprint as bp
 
-    r = rr.RecordingStream("Go2-urban-v2")
+    r = rr.RecordingStream("Go2-urban-v1")
     r.save(str(file))
     r.send_recording_name("Urban stairs | geometry, not episodes")
     r.send_blueprint(
@@ -167,7 +167,7 @@ def log(r, g, rgb, s, m):
 
 def export(out):
     out.mkdir(exist_ok=False, parents=True)
-    recorder = preview(out / "urban-v2.rrd")
+    recorder = preview(out / "urban-v1.rrd")
     records = []
     fingerprints = set()
     for idx, s in enumerate(cases(), 1):

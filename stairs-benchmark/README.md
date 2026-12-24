@@ -1,13 +1,12 @@
-# Go2 楼梯基准
+# Go2 楼梯基准 · Urban Stairs v1
 
-| 版本 | 用途 | 入口 |
-| --- | --- | --- |
-| [Urban Stairs v2](urban/) | 后续局部规划器对比的固定场景集：8 类、32 个场景，含上下楼候选起点 | [资产清单](urban/assets/catalog.json) · [恢复与校验](urban/README.md) |
-| straight-v1 | 单座直梯的 Go2 运动策略冒烟测试 | 本目录的 `benchmark.py` 和下方说明 |
+[Urban Stairs v1](urban/) 是局部规划器评测的首个正式场景集，共 **8 类、32 个场景**。场景编号和上下楼候选起点以[资产清单](urban/assets/catalog.json)为准。
 
-**Urban v2 是地形资产基准。** 预生成的 USD、OBJ、离线图录和 Rerun 几何预览均随 Git 保存。下方直行控制器和评分只适用于 straight-v1，不能直接把 `urban/cases.json` 传给它。
+预生成的 USD、OBJ、[离线图录](urban/assets/index.html)和 [Rerun 三维预览](urban/assets/urban-v1.rrd)均随 Git 保存。换机器时按[恢复与校验说明](urban/README.md)检查文件，无需重新建模。
 
-## 直楼梯 · straight-v1
+## 附：Go2 直行自检（不计入基准）
+
+下方 `benchmark.py` 仅使用单座直梯检查仿真环境和运动策略，输出标记为 `straight-smoke`。它的直行控制器与评分不适用于 Urban Stairs，不能直接传入 `urban/cases.json`。
 
 这里测试的是给定直行速度时 Go2 的上下楼与停稳能力，**没有接入 SCAN、感知或实机控制**。物理仿真在 Isaac Lab 3 / Newton MJWarp 上运行，不需要 Isaac Sim 桌面。MuJoCo 仅用来按关节名称重建姿态，不再次积分。
 
