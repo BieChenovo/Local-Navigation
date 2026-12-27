@@ -1,6 +1,9 @@
 <launch>
   <arg name="start_mapping" default="true"/>
   <arg name="enable_motion" default="true"/>
+  <arg name="enable_turn" default="true"/>
+  <arg name="turn_kp" default="1.5"/>
+  <arg name="turn_acceleration" default="2.0"/>
   <arg name="check_goal_height" default="true"/>
   <arg name="goal_wait_timeout" default="30.0"/>
   <arg name="odom_max_age" default="1.0"/>
@@ -15,8 +18,9 @@
   <!-- Reference speed and closed-loop output have separate horizontal budgets. -->
   <arg name="max_vel" default="0.90"/>
   <arg name="max_vxy" default="1.00"/>
-  <arg name="max_vyaw" default="0.8"/>
+  <arg name="max_vyaw" default="1.0"/>
   <arg name="heading_error_threshold" default="0.35"/>
+  <arg name="heading_resume_threshold" default="0.26"/>
   <include if="$(arg start_mapping)" file="/home/unitree/yichenwang/SCAN-Planner/tools/go2_hesai_mapping.launch">
     <arg name="navi_mode" value="3"/>
     <arg name="foxglove" value="true"/>
@@ -28,12 +32,16 @@
     <remap from="planning/go2_execution_frozen" to="/scan_navigation/controller_frozen"/>
     <remap from="cmd_vel" to="$(arg velocity_topic)"/>
     <param name="max_vxy" value="$(arg max_vxy)" type="double"/>
-    <param name="max_vyaw" value="$(arg max_vyaw)"/>
+    <param name="max_vyaw" value="$(arg max_vyaw)" type="double"/>
     <param name="heading_error_threshold" value="$(arg heading_error_threshold)" type="double"/>
+    <param name="heading_resume_threshold" value="$(arg heading_resume_threshold)" type="double"/>
     <param name="require_enable" value="true" type="bool"/>
   </node>
-  <node pkg="scan_planner" type="go2_nav_guard.py" name="go2_nav_guard" output="screen" required="$(arg enable_motion)">
+  <node pkg="scan_planner" type="go2_navigation_executor.py" name="go2_navigation_executor" output="screen" required="$(arg enable_motion)">
     <param name="enable_motion" value="$(arg enable_motion)" type="bool"/>
+    <param name="enable_turn" value="$(arg enable_turn)" type="bool"/>
+    <param name="turn_kp" value="$(arg turn_kp)" type="double"/>
+    <param name="turn_acceleration" value="$(arg turn_acceleration)" type="double"/>
     <param name="check_goal_height" value="$(arg check_goal_height)" type="bool"/>
     <param name="goal_wait_timeout" value="$(arg goal_wait_timeout)" type="double"/>
     <param name="odom_max_age" value="$(arg odom_max_age)" type="double"/>
@@ -44,6 +52,6 @@
     <param name="max_trial_displacement" value="$(arg max_trial_displacement)" type="double"/>
     <remap from="/scan_navigation/cmd_vel" to="$(arg velocity_topic)"/>
     <param name="max_vxy" value="$(arg max_vxy)" type="double"/>
-    <param name="max_vyaw" value="$(arg max_vyaw)"/>
+    <param name="max_vyaw" value="$(arg max_vyaw)" type="double"/>
   </node>
 </launch>

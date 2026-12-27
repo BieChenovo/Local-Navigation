@@ -6,7 +6,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_3d_goal
 from check_3d_goal import check_age, check_graph, check_region, fresh_result, goal_reference, lidar_origin, sample_spline
 
@@ -59,9 +59,11 @@ class GoalTests(unittest.TestCase):
         check_graph(state)
         state[0].append(['/cmd_vel',['/some_node']])
         with self.assertRaises(ValueError): check_graph(state)
-        state = self.graph()
-        state[1].append(['/some_topic',['/go2_nav_guard']])
-        with self.assertRaises(ValueError): check_graph(state)
+        for name in ('/go2_navigation_executor', '/go2_nav_guard'):
+            state = self.graph()
+            state[1].append(['/some_topic', [name]])
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check_graph(state)
 
     def test_unknown_spline_consumer_refused_but_recorders_allowed(self):
         state = self.graph()

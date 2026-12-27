@@ -1,5 +1,5 @@
 <launch>
-  <!-- Planning only: never starts a driver, velocity controller or SDK guard. -->
+  <!-- Planning only: never starts a driver, velocity controller or SDK executor. -->
   <arg name="need_extrinsic" default="true"/>
   <include file="$(find scan_planner)/launch/run.launch">
     <arg name="is_real_world" value="true"/>

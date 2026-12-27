@@ -93,7 +93,9 @@ namespace scan_planner
     ros::Timer exec_timer_, safety_timer_;
     ros::Subscriber goal_sub_, odom_sub_, path_sub_, go2_execution_frozen_sub_;
     ros::Publisher replan_pub_, new_pub_, bspline_pub_, data_disp_pub_, self_inflation_pub_;
-    ros::Publisher guarded_plan_pub_;
+    ros::Publisher guarded_plan_pub_, turn_clearance_pub_;
+    ros::Time body_stamp_, clearance_stamp_;
+    void publishTurnClearance();
     ros::Time guarded_request_stamp_;
     Eigen::Vector3d guarded_requested_target_{Eigen::Vector3d::Zero()};
     bool occupied_goal_adjusted_{false};

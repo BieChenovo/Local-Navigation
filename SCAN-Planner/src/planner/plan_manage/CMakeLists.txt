@@ -21,6 +21,7 @@ find_package(catkin REQUIRED COMPONENTS
   bspline_opt
   traj_utils
   message_generation
+  actionlib_msgs
   cv_bridge
   visualization_msgs
 )
@@ -29,13 +30,17 @@ find_package(catkin REQUIRED COMPONENTS
 add_message_files(
   FILES
   Bspline.msg
+  TurnClearance.msg
   GuardedPlan.msg
   DataDisp.msg
   )
   
+add_action_files(FILES Turn.action)
+
 # Generate added messages and services with any dependencies listed here
 generate_messages(
   DEPENDENCIES
+  actionlib_msgs
   std_msgs
   geometry_msgs
 )
@@ -44,7 +49,7 @@ generate_messages(
 catkin_package(
  INCLUDE_DIRS include
  LIBRARIES scan_planner
- CATKIN_DEPENDS plan_env path_searching bspline_opt traj_utils message_runtime
+ CATKIN_DEPENDS plan_env path_searching bspline_opt traj_utils message_runtime actionlib_msgs
 #  DEPENDS system_lib
 )
 

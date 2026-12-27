@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Test the controller gate on an isolated ROS master with synthetic inputs."""
 import json
+import math
 import os
 import signal
 import socket
@@ -35,16 +36,17 @@ def main():
         roslaunch.xmlloader.XmlLoader().load(
             str(project / 'tools/go2_navigation.launch'), configuration,
             argv=['enable_motion:=' + motion], verbose=False)
-        guard = next(node for node in configuration.nodes if node.name == 'go2_nav_guard')
-        assert guard.required == (motion == 'true')
+        executor = next(node for node in configuration.nodes if node.name == 'go2_navigation_executor')
+        assert executor.required == (motion == 'true')
         assert configuration.params['/closed_loop_controller/require_enable'].value is True
         assert configuration.params['/scan_planner_node/manager/max_vel'].value == .90
         assert configuration.params['/scan_planner_node/optimization/max_vel'].value == .90
-        for node in ('closed_loop_controller', 'go2_nav_guard'):
+        for node in ('closed_loop_controller', 'go2_navigation_executor'):
             assert configuration.params[f'/{node}/max_vxy'].value == 1.0
-            assert configuration.params[f'/{node}/max_vyaw'].value == .8
+            assert configuration.params[f'/{node}/max_vyaw'].value == 1.0
         assert configuration.params['/closed_loop_controller/heading_error_threshold'].value == .35
-        configurations.append({'enable_motion': motion, 'guard_required': guard.required})
+        assert configuration.params['/closed_loop_controller/heading_resume_threshold'].value == .26
+        configurations.append({'enable_motion': motion, 'executor_required': executor.required})
 
     launch = folder / 'test.launch'
     launch.write_text('''<launch>
@@ -55,10 +57,11 @@ def main():
     <param name="require_enable" value="true" type="bool"/>
     <param name="time_forward" value="0.8"/>
     <param name="heading_error_threshold" value="0.35"/>
+    <param name="heading_resume_threshold" value="0.26"/>
     <param name="kp_pos" value="0.8"/>
     <param name="kp_yaw" value="1.5"/>
     <param name="max_vxy" value="0.15"/>
-    <param name="max_vyaw" value="0.3"/>
+    <param name="max_vyaw" value="1.0" type="double"/>
     <param name="finish_dist" value="0.15"/>
   </node>
 </launch>
@@ -95,7 +98,7 @@ def main():
         spline_pub = rospy.Publisher('/controller_enable_test/bspline', Bspline, queue_size=1)
         gate_pub = rospy.Publisher('/scan_navigation/tracking_enabled', Bool, queue_size=1)
 
-        def pump(duration, enabled=None):
+        def pump(duration, enabled=None, yaw=0.):
             deadline = time.monotonic() + duration
             while time.monotonic() < deadline:
                 assert process.poll() is None, 'Controller unexpectedly exited'
@@ -103,7 +106,8 @@ def main():
                 body.header.stamp = rospy.Time.now()
                 body.header.frame_id = 'world'
                 body.pose.pose.position.z = .4
-                body.pose.pose.orientation.w = 1.
+                body.pose.pose.orientation.z = math.sin(.5 * yaw)
+                body.pose.pose.orientation.w = math.cos(.5 * yaw)
                 body_pub.publish(body)
                 if enabled is not None:
                     gate_pub.publish(enabled)
@@ -118,12 +122,18 @@ def main():
             curve.pos_pts = [Point(x=float(x), y=0., z=.4) for x in (-1, 0, 1, 2)]
             spline_pub.publish(curve)
 
-        def check(name, moving):
+        def check(name, moving, rotating_only=None, expected_yaw_rate=None):
             messages = [message for stamp, message in observations if stamp >= time.monotonic() - .1]
             assert len(messages) >= 3, 'Missing controller output for ' + name
             speeds = [abs(message.linear.x) + abs(message.linear.y) + abs(message.angular.z)
                       for message in messages]
             assert (min(speeds) > .01 if moving else max(speeds) < 1e-9), (name, speeds)
+            if rotating_only is not None:
+                for msg in messages:
+                    assert (math.hypot(msg.linear.x, msg.linear.y) < 1e-9) == rotating_only, name
+                    assert 0. < abs(msg.angular.z) <= 1., name
+                    if expected_yaw_rate is not None:
+                        assert math.isclose(msg.angular.z, expected_yaw_rate, abs_tol=1e-6), name
             results.append({'case': name, 'passed': True, 'max_output': max(speeds)})
 
         pump(.5, False)
@@ -143,10 +153,39 @@ def main():
         check('new_curve_after_reenable', True)
         pump(.5)
         check('missing_heartbeat_stops_output', False)
+        pump(.2, True, .30)
+        send_curve(3)
+        pump(.25, True, .30)
+        check('tracking_in_band', True, False, -.45)
+        pump(.25, True, 1.2)
+        check('clockwise_yaw_limit', True, True, -1.)
+        pump(.25, True, -1.2)
+        check('counterclockwise_yaw_limit', True, True, 1.)
+        pump(.25, True, .36)
+        check('enter_heading_hold', True, True)
+        send_curve(4)
+        pump(.25, True, .30)
+        check('replan_preserves_heading_hold', True, True, -.45)
+        pump(.25, True, .25)
+        check('resume_translation', True, False)
+        pump(.25, True, .36)
+        check('enter_hold_again', True, True)
+        pump(.25, False, .30)
+        pump(.2, True, .30)
+        send_curve(5)
+        pump(.25, True, .30)
+        check('disable_clears_heading_hold', True, False)
+        pump(.25, True, .36)
+        pump(.5, yaw=.30)
+        check('heartbeat_expiry_stops_turn', False)
+        pump(.2, True, .30)
+        send_curve(6)
+        pump(.25, True, .30)
+        check('heartbeat_expiry_clears_heading_hold', True, False)
         assert process.poll() is None
         state = master.getSystemState('/controller_enable_observer')[2]
         nodes = sorted({node for group in state for topic, names in group for node in names})
-        assert not any('guard' in node or 'relay' in node for node in nodes)
+        assert not any('guard' in node or 'go2_navigation_executor' in node or 'relay' in node for node in nodes)
         report = {'result': 'passed', 'cases': results, 'parsed_navigation_configs': configurations,
                   'nodes': nodes,
                   'scope': 'Synthetic odometry and spline on private master11337. Output confined to candidate_velocity; no SDK, driver or physical robot control.'}

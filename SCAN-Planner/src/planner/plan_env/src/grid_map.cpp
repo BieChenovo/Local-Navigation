@@ -231,6 +231,7 @@ void GridMap::rebuildInflationOffsets()
 
 void GridMap::resetAllMapData()
 {
+  fused_cloud_stamp_ = ros::Time();
   std::fill(md_.occupancy_buffer_.begin(), md_.occupancy_buffer_.end(), mp_.clamp_min_log_ - mp_.unknown_flag_);
   std::fill(md_.occupancy_buffer_inflate_.begin(), md_.occupancy_buffer_inflate_.end(), 0);
   std::fill(md_.occupancy_buffer_inflate_cnt_.begin(), md_.occupancy_buffer_inflate_cnt_.end(), 0);
@@ -765,6 +766,8 @@ void GridMap::updateOccupancyCallback(const ros::TimerEvent & /*event*/)
     projectDepthImage();
   // t2 = ros::Time::now();
   raycastProcess();
+  if (md_.use_cloud_update_ && md_.proj_points_cnt > 0)
+    fused_cloud_stamp_ = pending_cloud_stamp_;
   // t3 = ros::Time::now();
 
   // t4 = ros::Time::now();
@@ -954,6 +957,7 @@ void GridMap::cloudCallback(const sensor_msgs::PointCloud2ConstPtr &img)
   if (md_.proj_points_cnt == 0)
     return;
 
+  pending_cloud_stamp_ = img->header.stamp;
   md_.use_cloud_update_ = true;
   md_.occ_need_update_ = true;
 }

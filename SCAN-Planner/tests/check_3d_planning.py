@@ -98,7 +98,7 @@ try:
         assert launch.poll() is None, 'Planner stopped while planning'
         time.sleep(0.1)
     nodes = rosnode.get_node_names()
-    assert not any('guard' in n or 'controller' in n for n in nodes), nodes
+    assert not any('guard' in n or 'go2_navigation_executor' in n or 'controller' in n for n in nodes), nodes
     pubs, _, _ = rosgraph.Master(rospy.get_name()).getSystemState()
     forbidden = [(topic, names) for topic,names in pubs if topic in ['/cmd_vel', '/scan_navigation/cmd_vel'] and names]
     assert not forbidden, 'Unexpected velocity publisher: '+repr(forbidden)

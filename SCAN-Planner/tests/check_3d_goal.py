@@ -11,19 +11,22 @@ import json
 import math
 import os
 from pathlib import Path
+import sys
 import time
 import xmlrpc.client
 
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT / "tools"))
 from scan_goal_geometry import distance, fresh_result, goal_reference, reference_path, sample_spline, xyz
 
-PROJECT = Path(__file__).resolve().parents[1]
 MASTER = 'http://127.0.0.1:11334'
 
 
 def check_graph(state, own_name=''):
     pubs, subs, _ = state
     nodes = {n for _, names in pubs + subs for n in names}
-    forbidden = ('closed_loop_controller', 'open_loop_controller', 'go2_nav_guard', 'cmdvel_relay')
+    forbidden = ('closed_loop_controller', 'open_loop_controller',
+                 'go2_navigation_executor', 'go2_nav_guard', 'cmdvel_relay')
     bad = [n for n in nodes if any(k in n.lower() for k in forbidden)]
     velocity = [(t, ns) for t, ns in pubs if t.endswith('/cmd_vel') and ns]
     if bad or velocity:
@@ -184,7 +187,7 @@ def live_check(args):
                   'map_bounds_world': bounds, 'graph_check': state, 'published': False,
                   'checked_at_ros_time': rospy.Time.now().to_sec(),
                   'source_sha256': {name:hashlib.sha256((PROJECT/name).read_bytes()).hexdigest()
-                                    for name in ('tools/check_3d_goal.py','tools/scan_goal_geometry.py','tools/go2_hesai_mapping.launch',
+                                    for name in ('tests/check_3d_goal.py','tools/scan_goal_geometry.py','tools/go2_hesai_mapping.launch',
                                                  'src/planner/plan_manage/src/scan_replan_fsm.cpp')},
                   'result': 'input_checked_only', 'robot_motion_tested': False,
                   'limitations': ['Two endpoints initialize SCAN mode-3; this is not a global stair-finding planner.',

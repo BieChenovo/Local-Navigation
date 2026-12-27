@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the real guard loop with in-memory ROS/SDK substitutes, never hardware."""
+"""Run the real executor loop with in-memory ROS/SDK substitutes, never hardware."""
 import importlib.util
 import json
 from pathlib import Path
@@ -9,10 +9,10 @@ from types import ModuleType, SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/planner/plan_manage/scripts/go2_nav_guard.py'
-spec = importlib.util.spec_from_file_location('recovery_guard', SOURCE)
-guard = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(guard)
+SOURCE = Path(__file__).resolve().parents[1] / 'src/planner/plan_manage/scripts/go2_navigation_executor.py'
+spec = importlib.util.spec_from_file_location('recovery_executor', SOURCE)
+executor = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(executor)
 
 
 class Stamp:
@@ -59,6 +59,8 @@ class Harness:
         self.outputs, self.logs, self.sdk_calls = {}, [], []
         self.sdk_cache = None
         self.restore_result = 0
+        self.stop_result = 0
+        self.on_restore = None
         self.traj_id = 0
         self.shutdown_reason = None
 
@@ -181,7 +183,11 @@ class Harness:
                     raise self.switch_result
                 return self.switch_result
             if name == 'SwitchJoystick' and args == (True,):
+                if self.on_restore:
+                    self.on_restore()
                 return self.restore_result
+            if name == 'StopMove':
+                return self.stop_result
             if name == 'Move' and any(args) and self.move_delay and not self.delayed_move:
                 self.delayed_move = True
                 self.tick(self.move_delay)
@@ -201,6 +207,11 @@ class Harness:
             module = modules[package] = ModuleType(package)
             for name in types:
                 setattr(module, name, Message)
+        if self.params_override.get('~enable_turn'):
+            modules['actionlib'] = NS(ActionServer=self.action_server)
+            msg = modules['scan_planner.msg']
+            msg.TurnAction, msg.TurnClearance = object, object
+            msg.TurnResult = msg.TurnFeedback = NS
         modules['std_srvs.srv'].TriggerResponse = lambda ok, msg: NS(success=ok, message=msg)
         ros = modules['rospy'] = ModuleType('rospy')
         params = {'/scan_planner_node/fsm/navi_mode': 3, '~enable_motion': self.motion,
@@ -208,9 +219,9 @@ class Harness:
                   '/scan_planner_node/grid_map/body_height': .4,
                   '/scan_planner_node/fsm/planning_horizon': 3.5}
         params.update(self.params_override)
-        ros.init_node = lambda *_a, **_k: None
+        ros.init_node = lambda name, **_k: setattr(self, 'node_name', '/' + name)
         ros.get_param = lambda key, default=None: params.get(key, default)
-        ros.get_name = lambda: '/go2_nav_guard'
+        ros.get_name = lambda: self.node_name
         ros.Time = NS(now=lambda: Stamp(1000+self.now))
         ros.Publisher, ros.Subscriber = self.publisher, self.subscriber
         ros.Service = lambda topic, kind, cb: self.services.update({topic: cb})
@@ -221,11 +232,11 @@ class Harness:
         ros.logwarn = ros.logerr = ros.loginfo = log
         ros.logwarn_throttle = lambda _period, fmt, *args: log(fmt, *args)
         with tempfile.TemporaryDirectory() as directory, \
-                patch.dict(sys.modules, modules), patch.object(guard, 'PROJECT', Path(directory)), \
-                patch.object(guard, 'connect_sport', self.connect), \
-                patch.object(guard.time, 'monotonic', lambda: self.now), \
-                patch.object(guard.time, 'sleep', self.tick), patch('signal.signal'):
-            guard.main()
+                patch.dict(sys.modules, modules), patch.object(executor, 'PROJECT', Path(directory)), \
+                patch.object(executor, 'connect_sport', self.connect), \
+                patch.object(executor.time, 'monotonic', lambda: self.now), \
+                patch.object(executor.time, 'sleep', self.tick), patch('signal.signal'):
+            executor.main()
             self.trials = [json.loads(f.read_text()) for f in sorted((Path(directory)/'runtime/logs/navigation_trials').glob('*.json'))]
             self.trace = json.loads((Path(directory)/'runtime/logs/scan_navigation_tracking.json').read_text())
             last = Path(directory)/'runtime/logs/scan_navigation_last_rejection.json'
@@ -234,7 +245,7 @@ class Harness:
 
 
 class RecoveryTests(unittest.TestCase):
-    def test_guard_scales_diagonal_commands_before_mock_sdk(self):
+    def test_executor_scales_diagonal_commands_before_mock_sdk(self):
         h = Harness(end=.9)
         emit = h.emit
 
@@ -251,8 +262,27 @@ class RecoveryTests(unittest.TestCase):
         for x, y, yaw in moves:
             self.assertAlmostEqual(x, .45)
             self.assertAlmostEqual(y, -.60)
-            self.assertAlmostEqual(yaw, .8)
-        self.assertEqual(h.trace['speed_limits'], {'max_vxy': .75, 'max_vyaw': .8})
+            self.assertAlmostEqual(yaw, 1.)
+        self.assertEqual(h.trace['speed_limits'], {'max_vxy': .75, 'max_vyaw': 1.})
+
+    def test_yaw_override_reaches_mock_sdk_and_log_at_effective_limit(self):
+        for requested, expected in ((1.4, 1.), (.6, .6)):
+            with self.subTest(requested=requested):
+                h = Harness(end=.9, params_override={'~max_vyaw': requested})
+                emit = h.emit
+
+                def turn(topic, msg, caller='/scan_planner_node'):
+                    if topic == '/scan_navigation/cmd_vel' and msg.linear.x:
+                        msg.linear.x, msg.angular.z = 0., -1.5
+                    emit(topic, msg, caller)
+
+                h.emit = turn
+                h.at(.1, h.goal)
+                h.run()
+                moves = [args for method, args in h.sdk_calls if method == 'Move' and any(args)]
+                self.assertTrue(moves)
+                self.assertEqual(set(moves), {(0., 0., -expected)})
+                self.assertEqual(h.trace['speed_limits']['max_vyaw'], expected)
 
     def test_success_releases_then_waits_for_next_goal_in_same_process(self):
         for motion in (True, False):
@@ -269,6 +299,8 @@ class RecoveryTests(unittest.TestCase):
             h.run()
             self.assertEqual([r['reason'] for r in h.trials], ['goal reached in XYZ']*2)
             self.assertEqual([r['goal']['start_body'][0] for r in h.trials], [0., 1.])
+            for trial in h.trials:
+                self.assertFalse(trial['accepted_curves'][0]['start_error']['rolling'])
             self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (True,))), 2 if motion else 0)
             self.assertEqual([v for t,v in h.outputs['/scan_navigation/status']].count('waiting'), 3)
             self.assertGreaterEqual(h.now, h.end)
@@ -330,7 +362,7 @@ class RecoveryTests(unittest.TestCase):
         h.at(.2, lambda: h.segment(0., 3.5, False))
         h.run()
         path = h.outputs['/initial_path'][0][1]
-        self.assertEqual([guard.coordinates(p.pose.position) for p in path.poses],
+        self.assertEqual([executor.coordinates(p.pose.position) for p in path.poses],
                          [(0.,0.,-.4)] + route)
         self.assertGreater(h.trace['displacement_limit'], 23.)
         self.assertEqual(len(h.trace['accepted_curves']), 1)
@@ -520,7 +552,7 @@ class RecoveryTests(unittest.TestCase):
         self.assert_waiting_without_motion(h)
         self.assertIn('waypoint spacing', h.rejection['reason'])
 
-    def test_emergency_before_takeover_still_ends_guard(self):
+    def test_emergency_before_takeover_still_ends_executor(self):
         h = Harness(end=1., plans=False)
         h.at(.1, lambda: h.goal(1., z=-.4))
         h.at(.2, lambda: h.segment(0., 1., True, emergency=True))
@@ -560,6 +592,45 @@ class RecoveryTests(unittest.TestCase):
         h.run()
         self.assertIn('unconfirmed',h.shutdown_reason)
         self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))),1)
+
+    def test_stair_replan_logs_start_lag_without_ending_tracking(self):
+        # Synthetic offsets from the stair trial, not a replay of the missing curve.
+        for motion in (False, True):
+            with self.subTest(motion=motion):
+                h = Harness(end=.8, plans=False, motion=motion,
+                            body_z=lambda t: 0. if t < .4 else -.4106)
+                h.at(.1, lambda: h.goal(9., z=-.4))
+                h.at(.2, lambda: h.segment(0., 3.5, False))
+                if motion:
+                    h.at(.3, lambda: h.segment(0., 3.5, False))
+                h.at(.5, lambda: h.segment(.3026, 5., False))
+                h.run()
+                self.assertEqual(h.node_name, '/go2_navigation_executor')
+                self.assertEqual(len(h.outputs['/scan_navigation/accepted_bspline']), 2)
+                first, second = h.trace['accepted_curves']
+                self.assertFalse(first['start_error']['rolling'])
+                self.assertTrue(second['start_error']['rolling'])
+                self.assertTrue(second['start_error']['exceeds_tolerance'])
+                self.assertAlmostEqual(second['start_error']['xy_m'], .3026)
+                self.assertAlmostEqual(second['start_error']['z_m'], .4106)
+                self.assertAlmostEqual(second['spline_stamp'] - second['odometry_stamp'], .05)
+                self.assertEqual(sum('start offset:' in line for _, line in h.logs), 1)
+                notices = [json.loads(v) for _, v in h.outputs['/scan_navigation/feedback']]
+                self.assertEqual(len(notices), 1)
+                self.assertEqual(notices[0]['event'], 'start_offset')
+                self.assertAlmostEqual(notices[0]['goal_stamp'], 1000.1)
+                self.assertEqual(notices[0]['traj_id'], second['traj_id'])
+                self.assertAlmostEqual(notices[0]['xy_m'], .3026)
+                self.assertAlmostEqual(notices[0]['z_m'], .4106)
+
+    def test_first_curve_after_sdk_switch_is_not_rolling(self):
+        h = Harness(end=.8, plans=False)
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        h.at(.2, lambda: h.segment(0., 3.5, False))
+        h.at(.3, lambda: h.segment(.31, 3.5, False))
+        h.run()
+        self.assertIn('trajectory start mismatch', h.shutdown_reason)
+        self.assertFalse(h.outputs['/scan_navigation/accepted_bspline'])
 
     def test_rolling_replan_accepts_extended_control_point_and_matching_endpoint(self):
         h = Harness(end=.7, plans=False, motion=False)
@@ -664,13 +735,23 @@ class RecoveryTests(unittest.TestCase):
                 # XY arrival does not rewrite the XYZ reference goal or bypass spline validation.
                 self.assertEqual(h.trace['goal']['target_body'], [1., 0., 0.])
 
-    def test_default_xyz_arrival_still_rejects_height_error_at_expiry(self):
+    def test_default_xyz_miss_reports_failure_and_returns_to_waiting(self):
         h = Harness(end=2., curve_points=[point(x=x) for x in (-1., 0., 1., 2.)],
-                    body_x=lambda t: 0. if t < 1. else .96,
-                    body_z=lambda t: -.04 if t < 1.1 else -.31)
+                    body_x=lambda t: 0. if t < 1. else .742,
+                    body_z=lambda t: -.04 if t < 1.1 else -.363)
         h.at(.1, lambda: h.goal(z=-.4))
         h.run()
-        self.assertIn('trajectory expired before XYZ arrival', h.shutdown_reason)
+        self.assertIn('trajectory expired before XYZ arrival', h.trace['reason'])
+        self.assertEqual(h.trace['arrival_result'], 'not_reached')
+        self.assertTrue(h.trace['release_confirmed'])
+        self.assertEqual([v for t,v in h.outputs['/scan_navigation/status'] if t<h.end][-2:],
+                         ['releasing','waiting'])
+        notice = json.loads(h.outputs['/scan_navigation/feedback'][-1][1])
+        self.assertEqual(notice['result'], 'not_reached')
+        self.assertTrue(notice['release_confirmed'])
+        self.assertAlmostEqual(notice['xy_m'], .258)
+        self.assertAlmostEqual(notice['z_m'], .363)
+        self.assertEqual(h.sdk_calls[-2:], [('StopMove', ()), ('SwitchJoystick', (True,))])
         self.assertTrue(h.trace['check_goal_height'])
         self.assertGreater(h.trace['last_goal_error']['z_m'], .30)
         self.assertFalse(h.trace['last_goal_error']['within_tolerance'])
@@ -680,8 +761,54 @@ class RecoveryTests(unittest.TestCase):
                     curve_points=[point(x=x) for x in (-1., 0., 1., 2.)])
         h.at(.1, lambda: h.goal(z=-.4))
         h.run()
-        self.assertIn('trajectory expired before XY arrival', h.shutdown_reason)
+        self.assertIn('trajectory expired before XY arrival', h.trace['reason'])
+        self.assertEqual(h.trace['arrival_result'], 'not_reached')
+        self.assertEqual([v for t,v in h.outputs['/scan_navigation/status'] if t<h.end].count('waiting'),2)
         self.assertAlmostEqual(h.trace['last_goal_error']['xy_m'], 1.)
+
+    def test_missed_goal_discards_queued_requests_then_accepts_fresh_task(self):
+        for motion in (False, True):
+            with self.subTest(motion=motion):
+                h = Harness(end=3., plans=False, motion=motion,
+                            body_x=lambda t: 0. if t < 2. else 2.)
+                h.at(.1, lambda: h.goal(1., z=-.4))
+                if motion:
+                    h.at(.2, lambda: h.segment(0.,1.,True))
+                h.at(.3, lambda: h.segment(0.,1.,True,duration=.5))
+                # A different goal received during release must not move the robot.
+                h.on_restore = lambda: h.goal(3., z=-.4) if h.now < 1. else None
+                h.at(1., lambda: h.goal(1., stamp_age=.9, z=-.4))
+                h.at(1.1, lambda: h.goal(3., stamp_age=.4, z=-.4))
+                h.at(1.4, lambda: h.goal(2., z=-.4))
+                if motion:
+                    h.at(1.5, lambda: h.segment(0.,2.,True))
+                h.at(1.6, lambda: h.segment(0.,2.,True))
+                h.run()
+                self.assertEqual([r['arrival_result'] for r in h.trials], ['not_reached','reached'])
+                self.assertEqual([r['goal']['target_body'][0] for r in h.trials], [1.,2.])
+                self.assertEqual([json.loads(v)['result'] for _,v in h.outputs['/scan_navigation/feedback']],
+                                 ['not_reached','reached'])
+                self.assertEqual(len(h.outputs['/initial_path']), 4 if motion else 2)
+                self.assertFalse(any(.85 < t < 1.4 for t,_,_ in h.sdk_call_times))
+                if not motion:
+                    self.assertFalse(h.sdk_calls)
+                    self.assertIsNone(h.trials[0]['release_confirmed'])
+
+    def test_missed_goal_cannot_rearm_without_stop_and_restore_acknowledgements(self):
+        for fault in ('stop_result', 'restore_result'):
+            with self.subTest(fault=fault):
+                h = Harness(end=2., plans=False)
+                setattr(h, fault, 77)
+                h.at(.1, lambda: h.goal(1., z=-.4))
+                h.at(.2, lambda: h.segment(0.,1.,True))
+                h.at(.3, lambda: h.segment(0.,1.,True,duration=.5))
+                h.at(1.2, lambda: h.goal(2., z=-.4))
+                h.run()
+                self.assertIn('unconfirmed',h.shutdown_reason)
+                self.assertFalse(h.trace['release_confirmed'])
+                self.assertFalse(json.loads(h.outputs['/scan_navigation/feedback'][-1][1])['release_confirmed'])
+                self.assertEqual([v for _,v in h.outputs['/scan_navigation/status']].count('waiting'),1)
+                self.assertEqual(h.sdk_calls.count(('SwitchJoystick',(False,))),1)
 
     def test_flat_arrival_keeps_spline_start_height_check(self):
         h = Harness(end=2., params_override={'~check_goal_height': False},
@@ -996,7 +1123,7 @@ class RecoveryTests(unittest.TestCase):
         h.at(.1, h.goal)
         h.run()
         self.assert_auto_tracking(h)
-        self.assertIn('guard heartbeat gap', h.shutdown_reason)
+        self.assertIn('executor heartbeat gap', h.shutdown_reason)
         self.assertEqual(h.controller_lease_losses, 1)
         move = next(c for c in h.trace['sdk_calls'] if c['method'] == 'Move' and c['duration_s'] > .3)
         self.assertTrue(all(not value for t, value in h.outputs['/scan_navigation/tracking_enabled']
@@ -1010,7 +1137,7 @@ class RecoveryTests(unittest.TestCase):
         h.at(.5, lambda: h.tick(.3))
         h.run()
         self.assert_auto_tracking(h)
-        self.assertIn('guard heartbeat gap', h.shutdown_reason)
+        self.assertIn('executor heartbeat gap', h.shutdown_reason)
         self.assertTrue(all(not value for t, value in h.outputs['/scan_navigation/tracking_enabled'] if t >= .8))
 
     def test_350ms_to_one_second_warns_but_does_not_block_or_interrupt_tracking(self):

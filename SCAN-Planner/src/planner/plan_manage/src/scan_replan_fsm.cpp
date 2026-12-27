@@ -1,5 +1,7 @@
 
 #include <plan_manage/scan_replan_fsm.h>
+#include <plan_manage/turn_clearance.h>
+#include <scan_planner/TurnClearance.h>
 #include <cmath>
 #include <cstdlib>
 
@@ -99,6 +101,8 @@ namespace scan_planner
     bspline_pub_ = nh.advertise<scan_planner::Bspline>("/planning/bspline", 10);
     guarded_plan_pub_ = nh.advertise<scan_planner::GuardedPlan>("/scan_navigation/plan", 10);
     data_disp_pub_ = nh.advertise<scan_planner::DataDisp>("/planning/data_display", 100);
+    if (navi_mode_ == NAVI_MODE::REFERENCE_PATH)
+      turn_clearance_pub_ = nh.advertise<scan_planner::TurnClearance>("/scan_navigation/turn_clearance", 1);
     self_inflation_pub_ = nh.advertise<visualization_msgs::Marker>("self_inflation", 10, true);
 
     if (navi_mode_ == NAVI_MODE::MANUAL_TARGET)
@@ -365,7 +369,7 @@ namespace scan_planner
   void SCANReplanFSM::pathCallback(const ros::MessageEvent<nav_msgs::Path const> &event)
   {
     const auto msg = event.getMessage();
-    const bool guarded = event.getPublisherName() == "/go2_nav_guard";
+    const bool guarded = event.getPublisherName() == "/go2_navigation_executor";
     if (!msg || msg->poses.empty())
     {
       ROS_WARN_THROTTLE(1.0, "[pathCallback] Received empty /initial_path, ignore.");
@@ -385,7 +389,7 @@ namespace scan_planner
 
     std::vector<Eigen::Vector3d> waypoints;
     waypoints.reserve(msg->poses.size());
-    // Guard has already validated the separation of each requested via point.
+    // Executor has already validated the separation of each requested via point.
     const double min_dist = guarded ? 1e-6 : 0.5;
     Eigen::Vector3d last_wp;
     bool first = true;
@@ -422,7 +426,7 @@ namespace scan_planner
         guarded_requested_target_ = waypoints.back();
         planner_manager_->local_data_.start_time_ = ros::Time(0);
         replan_fail_count_ = 0;
-        changeFSMExecState(GEN_NEW_TRAJ, "GUARD");
+        changeFSMExecState(GEN_NEW_TRAJ, "EXECUTOR");
       }
       else if (exec_state_ == WAIT_TARGET)
       {
@@ -465,6 +469,7 @@ namespace scan_planner
     odom_orient_.y() = msg->pose.pose.orientation.y;
     odom_orient_.z() = msg->pose.pose.orientation.z;
 
+    body_stamp_ = msg->header.frame_id == "world" ? msg->header.stamp : ros::Time();
     have_odom_ = true;
     publishSelfInflationMarker();
   }
@@ -869,8 +874,66 @@ namespace scan_planner
     }
   }
 
+  // Called in the single-threaded planner even when no B-spline exists.
+  // Never let a repeated publication make a stalled map appear fresh.
+  void SCANReplanFSM::publishTurnClearance()
+  {
+    if (navi_mode_ != NAVI_MODE::REFERENCE_PATH || !turn_clearance_pub_.getNumSubscribers() ||
+        !have_odom_ || body_stamp_.isZero() || !odom_pos_.allFinite() ||
+        !(std::abs(odom_orient_.norm() - 1.) < 0.01) || self_inflation_frame_id_ != "world")
+      return;
+    auto map = planner_manager_->grid_map_;
+    const ros::Time stamp = map->fusedCloudStamp();
+    if (stamp.isZero() || stamp == clearance_stamp_ || !map->isInMap(odom_pos_))
+      return;
+    const double resolution = map->getResolution();
+    const double radius = self_double_cylinder_radius_, offset = self_double_cylinder_offset_;
+    if (!(resolution > 0 && radius > 0 && offset > 0 &&
+          self_inflation_z_up_ >= 0 && self_inflation_z_down_ >= 0))
+      return;
+
+    scan_planner::TurnClearance msg;
+    msg.header.stamp = stamp;
+    msg.header.frame_id = "world";
+    msg.pose_stamp = body_stamp_;
+    msg.center.x = odom_pos_.x();
+    msg.center.y = odom_pos_.y();
+    msg.center.z = odom_pos_.z();
+    Eigen::Vector3i center;
+    map->posToIndex(odom_pos_, center);
+    const int extent = static_cast<int>(std::ceil((radius + offset) / resolution)) + 1;
+    const int above = static_cast<int>(std::ceil(self_inflation_z_down_ / resolution));
+    const int below = static_cast<int>(std::ceil(self_inflation_z_up_ / resolution));
+    std::vector<turn::Column> columns;
+    for (int x = -extent; x <= extent; ++x)
+      for (int y = -extent; y <= extent; ++y)
+      {
+        Eigen::Vector3i cell = center + Eigen::Vector3i(x, y, 0);
+        Eigen::Vector3d pos;
+        map->indexToPos(cell, pos);
+        // Occupied at any height in the inflation band wins. Require at
+        // least one observed voxel in each newly covered XY column.
+        turn::Cell state = turn::UNKNOWN;
+        for (int z = -below; z <= above; ++z)
+        {
+          cell.z() = center.z() + z;
+          if (!map->isInMap(cell)) { state = turn::OUTSIDE; break; }
+          if (map->getOccupancy(cell) != 0) { state = turn::BLOCKED; break; }
+          if (!map->isUnknown(cell)) state = turn::CLEAR;
+        }
+        if (state != turn::CLEAR)
+          columns.push_back({pos.x() - odom_pos_.x(), pos.y() - odom_pos_.y(), state});
+      }
+
+    turn::classify(columns, radius, offset, getOdomYaw(),
+                   [&](double yaw) { return map->getInflateOccupancy(odom_pos_, yaw); }, msg.state);
+    clearance_stamp_ = stamp;
+    turn_clearance_pub_.publish(msg);
+  }
+
   void SCANReplanFSM::checkCollisionCallback(const ros::TimerEvent &e)
   {
+    publishTurnClearance();
     updateLocalTrajTimeFreeze();
 
     LocalTrajData *info = &planner_manager_->local_data_;

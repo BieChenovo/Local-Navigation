@@ -1,0 +1,16 @@
+# Signed relative yaw about body +Z, radians. Positive is left.
+float64 angle_rad
+# Must match the executor. Default false can only request a preview.
+bool enable_motion
+---
+bool success
+bool preview_only
+bool control_acquired
+bool release_confirmed
+float64 rotated_rad
+float64 final_error_rad
+string reason
+---
+float64 rotated_rad
+float64 remaining_rad
+float64 angular_velocity

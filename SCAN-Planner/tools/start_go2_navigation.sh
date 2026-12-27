@@ -16,8 +16,15 @@ if ! flock -n 9; then
 fi
 
 launch_file="$script_dir/go2_navigation.launch"
-if ! python3 -c 'from scan_planner.msg import GuardedPlan; p=GuardedPlan(); p.requested_target, p.occupied_goal_adjusted, p.goal_backtrack_m'; then
-    echo "Missing or outdated GuardedPlan. Rebuild the personal SCAN-Planner workspace with catkin_make before launching." >&2
+# A pre-rename planner ignores the executor's stamped /initial_path requests.
+planner="$script_dir/../devel/lib/scan_planner/scan_planner_node"
+if [[ ! -x "$planner" ]] || ! LC_ALL=C grep -aFq '/go2_navigation_executor' "$planner"; then
+    echo "Missing or outdated scan_planner_node. Rebuild SCAN-Planner with catkin_make before launching." >&2
+    exit 1
+fi
+if ! LC_ALL=C grep -aFq '/scan_navigation/turn_clearance' "$planner" ||
+   ! python3 -c 'import actionlib; from scan_planner.msg import TurnAction, TurnGoal, TurnClearance, GuardedPlan; TurnGoal().enable_motion; p=GuardedPlan(); p.requested_target, p.occupied_goal_adjusted, p.goal_backtrack_m'; then
+    echo "Missing or outdated navigation messages or planner. Rebuild the personal SCAN-Planner workspace with catkin_make before launching." >&2
     exit 1
 fi
 planned_nodes=$(roslaunch --nodes "$launch_file" "$@")
@@ -38,7 +45,8 @@ except Exception as exc:
     sys.exit(f"Cannot inspect ROS master {os.environ['ROS_MASTER_URI']}: {exc}")
 
 registered = {name for group in state for _, names in group for name in names}
-conflicts = sorted(registered.intersection(sys.argv[1].splitlines()))
+# A legacy executor can still subscribe to the same goals on this master.
+conflicts = sorted(registered.intersection(set(sys.argv[1].splitlines()) | {'/go2_nav_guard'}))
 if conflicts:
     sys.exit("Already registered on this master: " + ", ".join(conflicts)
              + ". Navigation launch cancelled to preserve the running nodes.")

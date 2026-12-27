@@ -1,7 +1,9 @@
 """Offline only. No ROS node, network or SDK."""
+import json
 import os
 import queue
 import sys
+import threading
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -17,6 +19,11 @@ def pose():
     return NS(header=None, pose=NS(position=NS(), orientation=NS()))
 
 
+class Stamp(float):
+    def to_sec(self):
+        return float(self)
+
+
 class GoalTerminalTest(unittest.TestCase):
     def setUp(self):
         self.output = StringIO()
@@ -30,30 +37,71 @@ class GoalTerminalTest(unittest.TestCase):
         self.addCleanup(msgs.stop)
         client = self.client = goal.Terminal.__new__(goal.Terminal)
         client.states = queue.Queue()
-        client.session = ('guard-uri', True, True)
+        client.session = ('executor-uri', True, True)
         client.master = Mock()
-        client.master.lookupNode.return_value = 'guard-uri'
+        client.master.lookupNode.return_value = 'executor-uri'
         client.master.getParam.side_effect = {
-            goal.GUARD+'/enable_motion': True,
-            goal.GUARD+'/check_goal_height': True,
+            goal.EXECUTOR+'/enable_motion': True,
+            goal.EXECUTOR+'/check_goal_height': True,
             '/scan_planner_node/fsm/navi_mode': 3}.__getitem__
         self.cmd = '/scan_navigation/cmd_vel'
-        self.listeners = [(goal.GOAL, [goal.GUARD]), (goal.ROUTE, [goal.GUARD])]
+        self.listeners = [(goal.GOAL, [goal.EXECUTOR]), (goal.ROUTE, [goal.EXECUTOR])]
         client.master.getSystemState.return_value = (
-            [(self.cmd, ['/closed_loop_controller'])], self.listeners + [(self.cmd, [goal.GUARD])], [])
+            [(self.cmd, ['/closed_loop_controller'])], self.listeners + [(self.cmd, [goal.EXECUTOR])], [])
         client.ros = Mock()
         client.ros.is_shutdown.return_value = False
-        client.ros.Time.now.side_effect = [1, 2, 3]
+        client.ros.Time.now.side_effect = [Stamp(1), Stamp(2), Stamp(3)]
+        client.goal_stamp = None
+        client.result_received = threading.Event()
+        client.feedback = Mock()
+        client.feedback.get_num_connections.return_value = 1
         client.status = Mock()
         client.status.get_num_connections.return_value = 1
         client.pubs = {goal.GOAL: Mock(), goal.ROUTE: Mock()}
         for pub in client.pubs.values():
             pub.get_num_connections.return_value = 1
-            pub.publish.side_effect = lambda msg: self.status('planning', 'tracking', 'waiting')
+            pub.publish.side_effect = lambda msg: self.completed(msg.header.stamp)
+
+    def feedback(self, event, stamp, caller=goal.EXECUTOR, **fields):
+        payload = dict(event=event, goal_stamp=stamp, **fields)
+        self.client.on_feedback(NS(data=json.dumps(payload), _connection_header={'callerid': caller}))
+
+    def completed(self, stamp):
+        self.status('planning','tracking','releasing')
+        self.feedback('arrival',stamp,result='reached',xy_m=.08,z_m=.05,
+                      check_goal_height=True,adjusted=False,release_confirmed=None)
+        self.status('waiting')
 
     def status(self, *phases):
         for phase in phases:
-            self.client.on_status(NS(data=phase, _connection_header={'callerid': goal.GUARD}))
+            self.client.on_status(NS(data=phase, _connection_header={'callerid': goal.EXECUTOR}))
+
+    def test_turn_client_reports_collision_and_can_then_send_xyz(self):
+        self.client.master.getSystemState.return_value[1].append((goal.TURN+'/goal', [goal.EXECUTOR]))
+        action = Mock()
+        action.get_state.return_value = 4
+        result = NS(success=False,preview_only=False,control_acquired=True,release_confirmed=True,
+                    rotated_rad=.1,final_error_rad=.4,reason='turn blocked: collision at world yaw 45 deg')
+        action.get_result.return_value = result
+
+        def send(request, done_cb, feedback_cb):
+            self.assertTrue(request.enable_motion)
+            self.assertEqual(request.angle_rad, .5)
+            self.status('turn_precheck','rotating')
+            feedback_cb(NS(rotated_rad=.1,remaining_rad=.4,angular_velocity=.3))
+            self.status('releasing','waiting')
+            done_cb(4,result)
+        action.send_goal.side_effect = send
+        with patch.dict(sys.modules, {'actionlib': NS(SimpleActionClient=lambda *_:action),
+                                      'actionlib_msgs.msg': NS(GoalStatus=NS(REJECTED=5)),
+                                      'scan_planner.msg': NS(TurnAction=object,TurnGoal=NS)}):
+            self.client.submit_turn(.5)
+        self.assertIn('预计机身与障碍物重叠', self.output.getvalue())
+        self.assertIn('world 航向 45°', self.output.getvalue())
+        self.assertIn('恢复遥控',self.output.getvalue())
+        self.client.pubs[goal.GOAL].publish.assert_not_called()
+        self.client.submit([(1,0,-.4)])
+        self.client.pubs[goal.GOAL].publish.assert_called_once()
 
     def test_blas_limit_is_set_before_importing_ros(self):
         # Simulate a shell which already requested a large BLAS worker pool.
@@ -96,7 +144,7 @@ class GoalTerminalTest(unittest.TestCase):
             self.assertEqual(p.header.frame_id, 'world')
             self.assertEqual(p.pose.orientation.w, 1.)
 
-    def test_busy_or_restarted_guard(self):
+    def test_busy_or_restarted_executor(self):
         self.status('tracking')
         with self.assertRaises(RuntimeError):
             self.client.submit([(1, 0, 0)])
@@ -107,28 +155,28 @@ class GoalTerminalTest(unittest.TestCase):
             self.client.submit([(1, 0, 0)])
         self.client.pubs[goal.GOAL].publish.assert_not_called()
 
-    def test_missing_guard_or_changed_mode(self):
-        self.client.session = ('guard-uri', False, True)
+    def test_missing_executor_or_changed_mode(self):
+        self.client.session = ('executor-uri', False, True)
         with self.assertRaises(RuntimeError):
             self.client.submit([(1, 0, 0)])
-        self.client.session = ('guard-uri', True, True)
+        self.client.session = ('executor-uri', True, True)
         self.listeners[0][1][:] = ['/foxglove_bridge']
         with self.assertRaises(RuntimeError):
             self.client.submit([(1, 0, 0)])
         self.client.pubs[goal.GOAL].publish.assert_not_called()
 
-    def test_shadow_must_match_controller_and_guard(self):
+    def test_shadow_must_match_controller_and_executor(self):
         self.client.master.getParam.side_effect = {
-            goal.GUARD+'/enable_motion': False,
-            goal.GUARD+'/check_goal_height': True,
+            goal.EXECUTOR+'/enable_motion': False,
+            goal.EXECUTOR+'/check_goal_height': True,
             '/scan_planner_node/fsm/navi_mode': 3}.__getitem__
-        self.client.session = ('guard-uri', False, True)
+        self.client.session = ('executor-uri', False, True)
         with self.assertRaises(RuntimeError):
             self.client.submit([(1, 0, 0)])
         self.client.pubs[goal.GOAL].publish.assert_not_called()
         shadow = '/scan_navigation/shadow_cmd_vel'
         self.client.master.getSystemState.return_value = (
-            [(shadow, ['/closed_loop_controller'])], self.listeners + [(shadow, [goal.GUARD])], [])
+            [(shadow, ['/closed_loop_controller'])], self.listeners + [(shadow, [goal.EXECUTOR])], [])
         self.client.submit([(1, 0, 0)])
         self.client.pubs[goal.GOAL].publish.assert_called_once()
 
@@ -138,6 +186,43 @@ class GoalTerminalTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.client.submit([(1, 0, 0)])
         pub.publish.assert_called_once()
+
+    def test_start_warning_and_terminal_miss_do_not_exit_or_resubmit(self):
+        def missed(msg):
+            stamp = msg.header.stamp
+            self.status('planning','tracking')
+            self.feedback('start_offset',stamp,traj_id=6,xy_m=.0696,z_m=.3468)
+            self.status('releasing')
+            self.feedback('arrival',stamp,result='not_reached',xy_m=.258,z_m=.363,
+                          adjusted=False,check_goal_height=True,release_confirmed=True)
+            self.status('waiting')
+        pub = self.client.pubs[goal.GOAL]
+        pub.publish.side_effect = missed
+        self.client.submit([(1,0,-.4)])
+        pub.publish.assert_called_once()
+        text = self.output.getvalue()
+        self.assertIn('轨迹 6 起点偏差超限，XY 0.070 m，Z 0.347 m', text)
+        self.assertIn('未到达终点，XY 0.258 m，Z 0.363 m', text)
+        self.assertIn('SDK 已确认停止并恢复遥控', text)
+        self.assertTrue(text.strip().endswith('waiting'))
+        self.client.submit([(1,0,-.4),(2,0,-.4)])
+        self.assertIn('已到达终点', self.output.getvalue())
+        self.assertEqual(self.output.getvalue().count('SDK 已确认'),1)
+
+    def test_stale_or_unknown_feedback_cannot_signal_idle(self):
+        self.client.goal_stamp = 5.
+        self.feedback('start_offset',4.,traj_id=5,xy_m=.35,z_m=.1)
+        self.feedback('start_offset',5.,caller='/other',traj_id=5,xy_m=.35,z_m=.1)
+        self.feedback('arrival',5.,result='reached')
+        self.assertFalse(self.output.getvalue())
+        self.assertTrue(self.client.states.empty())
+        self.assertFalse(self.client.result_received.is_set())
+        self.feedback('arrival',5.,result='not_reached',xy_m=.4,z_m=.2,
+                      adjusted=False,check_goal_height=False,release_confirmed=False)
+        self.assertIn('停止或恢复遥控未确认', self.output.getvalue())
+        self.assertNotIn('SDK 已确认', self.output.getvalue())
+        self.assertIn('Z 仅记录', self.output.getvalue())
+        self.assertTrue(self.client.states.empty())
 
     def test_dry_run_no_client(self):
         with patch.object(sys, 'argv', ['goal.py', '--dry-run']), patch.object(goal, 'Terminal') as terminal, \

@@ -95,7 +95,8 @@
 
   <!-- trajectory tracking -->
   <param name="closed_loop_controller/time_forward" value="0.8" type="double"/>
-  <param name="closed_loop_controller/heading_error_threshold" value="0.8" type="double"/>
+  <param name="closed_loop_controller/heading_error_threshold" value="0.35" type="double"/>
+  <param name="closed_loop_controller/heading_resume_threshold" value="0.26" type="double"/>
   <param name="closed_loop_controller/kp_pos" value="0.8" type="double"/>
   <param name="closed_loop_controller/kp_yaw" value="1.5" type="double"/>
   <param name="closed_loop_controller/max_vxy" value="$(arg max_vxy)" type="double"/>

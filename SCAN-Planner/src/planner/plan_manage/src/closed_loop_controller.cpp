@@ -11,6 +11,7 @@
 #include <tf/tf.h>
 
 #include "bspline_opt/uniform_bspline.h"
+#include "plan_manage/heading_hold.h"
 #include "plan_manage/planar_velocity.h"
 #include "scan_planner/Bspline.h"
 
@@ -44,6 +45,8 @@ ros::Time last_update_time;
 
 double time_forward;
 double heading_error_threshold;
+double heading_resume_threshold;
+scan_planner::HeadingHold heading_hold;
 double kp_pos;
 double kp_yaw;
 double max_vxy;
@@ -67,16 +70,25 @@ bool loadParams(const ros::NodeHandle &nh)
   ros::param::param<std::string>("/body_pose_topic", body_pose_topic, std::string("/quad_0/body_pose"));
   ok &= loadRequiredParam(nh, "time_forward", time_forward);
   ok &= loadRequiredParam(nh, "heading_error_threshold", heading_error_threshold);
+  // Standalone launch files without a resume threshold retain the original switch.
+  if (nh.hasParam("heading_resume_threshold"))
+    ok &= loadRequiredParam(nh, "heading_resume_threshold", heading_resume_threshold);
+  else
+    heading_resume_threshold = heading_error_threshold;
   ok &= loadRequiredParam(nh, "kp_pos", kp_pos);
   ok &= loadRequiredParam(nh, "kp_yaw", kp_yaw);
   ok &= loadRequiredParam(nh, "max_vxy", max_vxy);
   ok &= loadRequiredParam(nh, "max_vyaw", max_vyaw);
   ok &= loadRequiredParam(nh, "finish_dist", finish_dist);
-  if (ok && (!std::isfinite(max_vxy) || max_vxy <= 0.0 ||
-             !std::isfinite(max_vyaw) || max_vyaw <= 0.0 ||
-             !std::isfinite(heading_error_threshold) || heading_error_threshold <= 0.0))
+  if (ok && !scan_planner::HeadingHold::valid(heading_error_threshold, heading_resume_threshold))
   {
-    ROS_ERROR("[closed_loop_controller] speed limits and heading threshold must be finite and positive.");
+    ROS_ERROR("[closed_loop_controller] need finite 0 < heading_resume_threshold <= heading_error_threshold.");
+    return false;
+  }
+  if (ok && (!std::isfinite(max_vxy) || max_vxy <= 0.0 ||
+             !std::isfinite(max_vyaw) || max_vyaw <= 0.0))
+  {
+    ROS_ERROR("[closed_loop_controller] speed limits must be finite and positive.");
     return false;
   }
   if (ok && max_vyaw > kMaxVYawLimit)
@@ -176,7 +188,10 @@ void odomCallback(const nav_msgs::OdometryConstPtr &msg)
 void enableCallback(const std_msgs::BoolConstPtr &msg)
 {
   if (!msg->data && execution_enabled)
+  {
     receive_traj = false;
+    heading_hold.reset();
+  }
   execution_enabled = msg->data;
   enable_stamp = ros::Time::now();
 }
@@ -190,6 +205,7 @@ void cmdCallback(const ros::TimerEvent &)
     if (execution_enabled)
       receive_traj = false;
     execution_enabled = false;
+    heading_hold.reset();
     publishExecutionFrozen(true);
     publishStop();
     last_update_time = now;
@@ -197,6 +213,7 @@ void cmdCallback(const ros::TimerEvent &)
   }
   if (!receive_traj || !have_odom)
   {
+    heading_hold.reset();
     publishExecutionFrozen(false);
     publishStop();
     return;
@@ -214,7 +231,7 @@ void cmdCallback(const ros::TimerEvent &)
   const double yaw_err = normalizeAngle(yaw_des - odom_yaw);
   const double vyaw_cmd = clamp(kp_yaw * yaw_err, -max_vyaw, max_vyaw);
 
-  if (std::abs(yaw_err) > heading_error_threshold)
+  if (heading_hold.update(yaw_err, heading_error_threshold, heading_resume_threshold))
   {
     publishExecutionFrozen(true);
     publishStop(vyaw_cmd);
@@ -255,6 +272,9 @@ int main(int argc, char **argv)
 
   if (!loadParams(nh))
     return 1;
+
+  ROS_INFO("[closed_loop_controller] yaw limit %.3f rad/s, heading hold above %.3f rad, resume at %.3f rad.",
+           max_vyaw, heading_error_threshold, heading_resume_threshold);
 
   bspline_sub = node.subscribe("planning/bspline", 10, bsplineCallback);
   odom_sub = node.subscribe(body_pose_topic, 20, odomCallback, ros::TransportHints().tcpNoDelay());
