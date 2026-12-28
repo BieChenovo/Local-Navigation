@@ -89,6 +89,8 @@ def library():
     ptr = ct.POINTER(ct.c_double)
     dll.tracker_new.argtypes = [ct.c_int, ptr, ptr, ptr]
     dll.tracker_new.restype = ct.c_void_p
+    dll.tracker_append.argtypes = [ct.c_void_p, ct.c_int, ptr, ptr]
+    dll.tracker_append.restype = ct.c_int
     dll.tracker_step.argtypes = [ct.c_void_p] + [ct.c_double] * 5 + [ptr]
     dll.tracker_step.restype = ct.c_int
     dll.tracker_free.argtypes = [ct.c_void_p]
@@ -109,21 +111,28 @@ class Tracker:
     def __init__(self, plan):
         if plan["solve"]["status"] != "ok" or plan["degree"] != 3:
             raise ValueError("expected an accepted cubic trajectory")
-        q, k = plan["poles"], plan["knots"]
-        n = len(q)
-        if not 4 <= n <= 2048 or len(k) != n + 4 or any(len(p) != 3 for p in q):
-            raise ValueError("bad B-spline dimensions")
         self.params = parameters()
         self.dll = library()
-        self.handle = self.dll.tracker_new(
-            n,
-            (ct.c_double * (3 * n))(*(x for p in q for x in p)),
-            (ct.c_double * len(k))(*k),
-            (ct.c_double * len(ORDER))(*self.params.values()),
-        )
-        if not self.handle:
-            raise ValueError("invalid B-spline")
-        weakref.finalize(self, self.dll.tracker_free, self.handle)
+        self.handle = None
+        for piece in [plan, *plan.get("continuation", [])]:
+            q, k = piece["poles"], piece["knots"]
+            n = len(q)
+            if not 4 <= n <= 2048 or len(k) != n + 4 or any(len(p) != 3 for p in q):
+                raise ValueError("bad B-spline dimensions")
+            points = (ct.c_double * (3 * n))(*(x for p in q for x in p))
+            knots = (ct.c_double * len(k))(*k)
+            if self.handle is None:
+                self.handle = self.dll.tracker_new(
+                    n,
+                    points,
+                    knots,
+                    (ct.c_double * len(ORDER))(*(self.params[p] for p in ORDER)),
+                )
+                if not self.handle:
+                    raise ValueError("invalid B-spline")
+                weakref.finalize(self, self.dll.tracker_free, self.handle)
+            elif self.dll.tracker_append(self.handle, n, points, knots):
+                raise ValueError("invalid B-spline continuation")
 
     def step(self, xyz, yaw, dt):
         if (

@@ -4,6 +4,10 @@ Urban Stairs v1 收录 **8 类、32 个三维楼梯场景**，用于比较机器
 
 [场景清单](urban/assets/catalog.json) · [模型文件](urban/assets/) · [离线图录](urban/assets/index.html) · [Rerun 三维预览](urban/assets/urban-v1.rrd) · [资产校验与复现](#资产校验与复现)
 
+## XYZ 与 SCAN 闭环对照
+
+[实验入口和评分规则](../Stair-XYZ-Planner/README.md)使用资产原始坐标、同一策略和跟踪器。默认评测 S02、L02、U02、O02 的上行与下行。原有 `benchmark.py` 与 `track.py` 保留直梯实验协议。
+
 ## 场景图鉴
 
 [直梯](#s-直梯) · [直角梯](#l-直角梯) · [折返梯](#u-折返梯) · [螺旋梯与弧梯](#c-螺旋梯与弧梯) · [公共空间](#p-公共空间) · [坡道与台阶](#r-坡道与台阶) · [固定障碍](#o-固定障碍) · [不规则踏步](#i-不规则踏步)

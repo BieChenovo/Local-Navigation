@@ -45,6 +45,7 @@ from scipy.spatial.transform import Rotation
 
 plan = None
 tracker = None
+urban = False
 if args.height_plan:
     from scan_tracking import Tracker, encode_command, load_flight, SCALES
 
@@ -52,8 +53,14 @@ if args.height_plan:
     if plan["direction"] != args.direction:
         raise ValueError("direction does not match the reference")
     tracker = Tracker(plan)
-    asset_mesh, spec, A, W = load_flight(plan)
-    half = spec["last_edge"]
+    urban = plan.get("protocol") == "urban-v1"
+    if urban:
+        from urban_tracking import load_urban, outside, score_urban, spawn
+
+        asset_mesh, spec, A, W = load_urban(plan)
+    else:
+        asset_mesh, spec, A, W = load_flight(plan)
+        half = spec["last_edge"]
 else:
     flight = Flight.load(args.scene)
     spec = flight.describe()
@@ -62,6 +69,13 @@ else:
     A = half + flight.landing
 way = 1 if args.direction == "up" else -1
 start_z = 0 if way == 1 else spec["height"]
+initial = (
+    spawn(spec)
+    if urban
+    else dict(
+        x=-way * (half + 1.20), y=0.0, z=start_z, yaw=0.0 if way == 1 else math.pi
+    )
+)
 out = args.out
 out.mkdir(exist_ok=False, parents=True)
 
@@ -104,11 +118,8 @@ def settings():
     cfg.events.reset_robot_joints.params.update(
         position_range=(1.0, 1.0), velocity_range=(0.0, 0.0)
     )
-    fixed = dict(
-        x=-way * (half + 1.20), y=0.0, z=start_z, yaw=0.0 if way == 1 else math.pi
-    )
     cfg.events.reset_base.params.update(
-        pose_range={k: (v, v) for k, v in fixed.items()}, velocity_range={}
+        pose_range={k: (v, v) for k, v in initial.items()}, velocity_range={}
     )
     cfg.observations.single_obs.enable_corruption = False
     cfg.observations.policy.enable_corruption = False
@@ -170,9 +181,12 @@ def drive(env):
     brake = None
     print("initial", rows[0]["xyz"], rows[0]["quat_xyzw"], flush=True)
     assert np.allclose(
-        rows[0]["xyz"], [-way * (half + 1.2), 0, start_z + 0.4], atol=0.01
+        rows[0]["xyz"], [initial["x"], initial["y"], initial["z"] + 0.4], atol=0.01
     )
-    assert abs(Rotation.from_quat(rows[0]["quat_xyzw"]).as_matrix()[0, 0] - way) < 0.001
+    facing = Rotation.from_quat(rows[0]["quat_xyzw"]).as_matrix()[:2, 0]
+    assert np.allclose(
+        facing, [math.cos(initial["yaw"]), math.sin(initial["yaw"])], atol=0.01
+    )
     with torch.inference_mode():
         ticks = math.ceil((plan["duration"] + 12.0) / dt) if plan else 700
         for tick in range(ticks):
@@ -221,7 +235,16 @@ def drive(env):
             pos = rows[-1]["xyz"]
             if tick % 50 == 49:
                 print(f"{(tick + 1) * dt:.2f}s", pos, flush=True)
-            if abs(pos[1]) >= spec["width"] / 2 or abs(pos[0]) > A or pos[2] < -0.05:
+            escaped = (
+                outside(pos, spec)
+                if urban
+                else (
+                    abs(pos[1]) >= spec["width"] / 2
+                    or abs(pos[0]) > A
+                    or pos[2] < -0.05
+                )
+            )
+            if escaped:
                 end = "out_of_bounds"
                 break
             if brake is not None and tick + 1 - brake >= 100:
@@ -243,9 +266,10 @@ def drive(env):
         )
     assert all(np.isfinite(x).all() for x in data.values())
     np.savez_compressed(out / "trajectory.npz", **data)
+    evaluate = score_urban if urban else score
     summary = dict(
         direction=args.direction,
-        **score(data, args.direction, spec, end),
+        **evaluate(data, args.direction, spec, end),
         end=end,
         ticks=len(rows) - 1,
         seconds=(len(rows) - 1) * dt,
@@ -256,13 +280,16 @@ def drive(env):
         joints=list(robot.joint_names),
         policy_sha256=sha,
         stairs=spec,
-        protocol="straight-scan-height" if plan else "straight-smoke",
+        protocol="urban-v1"
+        if urban
+        else ("straight-scan-height" if plan else "straight-smoke"),
         controller="mixed-82500",
         mesh_sha256=hashlib.sha256((out / "stairs.obj").read_bytes()).hexdigest(),
     )
     if tracker:
-        # The original landing/contact checks still apply to these straight
-        # flights. Also require settling at the requested horizontal endpoint.
+        if urban:
+            summary["planner"] = plan["planner"]
+        # Both protocols require settling at the requested horizontal endpoint.
         err = float(
             np.linalg.norm(data["xyz"][-1, :2] - np.asarray(plan["end_surface"][:2]))
         )

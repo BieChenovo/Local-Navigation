@@ -5,14 +5,26 @@
 | 目录 | 用途 |
 | --- | --- |
 | [SCAN-Planner](SCAN-Planner/) | 规划、轨迹跟踪、导航保护、启动脚本与测试 |
+| [Stair-XYZ-Planner](Stair-XYZ-Planner/) | XYZ 联合优化与共享地形引导的 SCAN 对照，支持 L 型、U 型楼梯和 Isaac Lab 仿真 |
 | [Stair-Height-Planner](Stair-Height-Planner/) | 独立的楼梯高度规划实验，固定 XY 和时间，优化 Z，支持 Isaac Lab 参考轨迹导出与位姿对比 |
 | [elevator_lio_ws](elevator_lio_ws/) | Elevator-LIO 工作区，ROS 包为 `lio` |
 | [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
 | [stairs-benchmark](stairs-benchmark/) | Urban Stairs v1：8 类、32 个楼梯场景，含图鉴、候选起点与资产校验 |
 
-### 楼梯高度规划与 Isaac Lab
+### 楼梯 XYZ 联合优化与 SCAN 对照
 
-两个规划项目分别维护。原有 SCAN 的 ROS 启动和控制入口保持不变。新项目在仿真真值下计算机身高度参考，使用 Python 3.9+、C++14 和 Eigen 3。在仓库根目录可直接导出 S02 的上下行轨迹。
+默认测试 S02、L02、U02、O02 双方向。已配置 Isaac Lab 时从仓库根目录运行，安装位置按本机修改。结果写入新目录。
+
+```bash
+source stairs-benchmark/env.sh /data/go2-runtime
+python Stair-XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-v1
+```
+
+无 GPU 时使用 `--prepare-only`。命令、配对评分、几何假设与 SCAN 基线定义见[实验说明](Stair-XYZ-Planner/README.md)。
+
+### 固定 XY 的楼梯高度实验
+
+原有 SCAN 的 ROS 启动和控制入口保持不变。Stair-Height-Planner 在仿真真值下计算机身高度参考，使用 Python 3.9+、C++14 和 Eigen 3。在仓库根目录可直接导出 S02 的上下行轨迹。
 
 ```bash
 cd Stair-Height-Planner

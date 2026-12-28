@@ -1,0 +1,169 @@
+"""CPU tests. The kinematic integration checks wiring, not the gait policy."""
+
+from pathlib import Path
+import math
+import tempfile
+import unittest
+
+import numpy as np
+from scipy.interpolate import BSpline
+
+from compare import Tracker, prepare, write_summary, comparison
+from baseline import compile_scan
+from planner import initial, objective
+from terrain import Terrain, Rejected, asset
+from urban_tracking import load_urban, spawn, outside, score_urban
+
+
+def integrate(plan):
+    tracker = Tracker(plan)
+    x, y, _ = plan["start_surface"]
+    yaw = math.radians(plan["yaw_deg"])
+    for _ in range(math.ceil((plan["duration"] + 12) / 0.02)):
+        yaw = math.atan2(math.sin(yaw), math.cos(yaw))
+        result = tracker.step((x, y, 0), yaw, 0.02)
+        if result.finished:
+            return math.dist((x, y), plan["end_surface"][:2])
+        vx, vy, omega = result.command
+        x += 0.02 * (vx * math.cos(yaw) - vy * math.sin(yaw))
+        y += 0.02 * (vx * math.sin(yaw) + vy * math.cos(yaw))
+        yaw += 0.02 * omega
+    raise AssertionError("kinematic tracker timed out")
+
+
+class TestPlanner(unittest.TestCase):
+    def test_geometry_refusals(self):
+        with self.assertRaisesRegex(Rejected, "disconnected"):
+            Terrain("I01")
+        with self.assertRaisesRegex(Rejected, "corridor"):
+            Terrain("O01").guide()
+        with self.assertRaises(ValueError):
+            asset("C02")
+
+    def test_joint_gradient(self):
+        t = Terrain("O02")
+        guide = t.guide()
+        q, k = initial(t, guide)
+        loss = objective(t, q, k, guide)
+        rng = np.random.default_rng(17)
+        x = q[3:-3].ravel() + rng.normal(0, 0.005, q[3:-3].size)
+        _, grad = loss(x)
+        for j in range(3):
+            direction = np.zeros_like(x)
+            direction[j::3] = rng.normal(size=len(x) // 3)
+            eps = 1.0e-7
+            fd = (loss(x + eps * direction)[0] - loss(x - eps * direction)[0]) / (
+                2 * eps
+            )
+            self.assertAlmostEqual(float(np.sum(grad * direction)), fd, delta=2e-5)
+
+    def test_turns_and_obstacle(self):
+        for name in ["S02", "L02", "U02", "O02"]:
+            t = Terrain(name)
+            guide = t.guide()
+            for way in ["up", "down"]:
+                if way == "down":
+                    t.start, t.goal = t.goal, t.start
+                    guide = guide[::-1]
+                with (
+                    self.subTest(name=name, way=way),
+                    tempfile.TemporaryDirectory() as tmp,
+                ):
+                    plan = prepare(t, guide, way, "xyz", None, Path(tmp))
+                    self.assertTrue(plan["solve"]["converged"])
+                    self.assertEqual(plan["metrics"]["failed"], [])
+                    self.assertLess(integrate(plan), 0.15)
+                    curve = BSpline(plan["knots"], plan["poles"], 3)
+                    xyz = curve(np.linspace(0, plan["duration"], 1001))
+                    np.testing.assert_allclose(
+                        xyz[[0, -1], :2], [t.start[:2], t.goal[:2]], atol=1e-7
+                    )
+                    if name == "U02":
+                        self.assertGreater(xyz[:, 0].max() - t.start[0], 4)
+                    if name == "O02":
+                        self.assertGreater(abs(xyz[:, 1]).max(), 0.5)
+                    if name == "L02":
+                        self.assertGreater(np.ptp(xyz[:, 0]), 5)
+                        self.assertGreater(np.ptp(xyz[:, 1]), 5)
+                        self.assertTrue(
+                            np.all(np.array(plan["solve"]["max_pole_change"]) > 0.001)
+                        )
+                    _, spec, _, _ = load_urban(plan)
+                    start = spawn(spec)
+                    self.assertFalse(
+                        outside(np.array([start["x"], start["y"], start["z"]]), spec)
+                    )
+                    self.assertFalse(outside(t.goal, spec))
+                    if name == "L02" and way == "down":
+                        self.assertAlmostEqual(start["yaw"], -math.pi / 2)
+                    with self.assertRaises(ValueError):
+                        load_urban(dict(plan, obj_sha256="bad"))
+
+    def test_scan_continuation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp) / "planner"
+            compile_scan(binary)
+            t = Terrain("S02")
+            plan = prepare(t, t.guide(), "up", "scan", binary, Path(tmp))
+            self.assertTrue(plan["continuation"])
+            self.assertLess(integrate(plan), 0.15)
+            # Check the C++ composite reference exactly across the first join.
+            tracker = Tracker(plan)
+            left = plan["knots"][-4]
+            part = plan["continuation"][0]
+            curve = BSpline(part["knots"], part["poles"], 3)
+            for _ in range(math.ceil((left + 0.1) / 0.02)):
+                step = tracker.step([0, 0, 0], 0.0, 0.02)
+            self.assertGreater(step.elapsed, left)
+            np.testing.assert_allclose(
+                step.reference, curve(step.elapsed - left), atol=1e-8
+            )
+
+    def test_score_correct_level(self):
+        spec = dict(end_surface=[-3.26, 1.51, 3.6])
+        pos = np.array([-3.26, 1.51, 4.0])
+        data = dict(
+            time=0.02 * np.arange(101),
+            xyz=np.tile(pos, (101, 1)),
+            quat_xyzw=np.tile([0.0, 0.0, 1.0, 0.0], (101, 1)),
+            feet=np.tile(spec["end_surface"], (101, 4, 1)),
+            forces=np.full((101, 4, 3), 10.0),
+            reference_xyz=np.tile(pos, (100, 1)),
+        )
+        self.assertTrue(score_urban(data, "up", spec, "hold_complete")["success"])
+        data["xyz"][:, 2] -= 3.6
+        self.assertFalse(score_urban(data, "up", spec, "hold_complete")["success"])
+
+    def test_pairs_exclude_missing_physics(self):
+        rows = [
+            dict(
+                planner=planner,
+                scene=name,
+                direction="up",
+                seed=42,
+                planning="ok",
+                success=ok,
+            )
+            for planner, name, ok in [
+                ("xyz", "L02", True),
+                ("scan", "L02", False),
+                ("xyz", "U02", True),
+            ]
+        ]
+        results = comparison(rows)
+        self.assertEqual(results["paired_simulations"], 1)
+        self.assertEqual(results["only_xyz"], 1)
+
+    def test_summary_keeps_missing_trials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rows = [
+                dict(planner="scan", planning="rejected", success=None),
+                dict(planner="xyz", planning="ok", success=None),
+            ]
+            write_summary(root, rows)
+            self.assertIn("rejected", (root / "summary.csv").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
