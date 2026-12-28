@@ -5,9 +5,21 @@
 | 目录 | 用途 |
 | --- | --- |
 | [SCAN-Planner](SCAN-Planner/) | 规划、轨迹跟踪、导航保护、启动脚本与测试 |
+| [Stair-Height-Planner](Stair-Height-Planner/) | 独立的楼梯高度规划实验，固定 XY 和时间，优化 Z，支持 Isaac Lab 参考轨迹导出与位姿对比 |
 | [elevator_lio_ws](elevator_lio_ws/) | Elevator-LIO 工作区，ROS 包为 `lio` |
 | [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
 | [stairs-benchmark](stairs-benchmark/) | [Urban Stairs v1](stairs-benchmark/urban/) 的 32 个固定场景、资产校验与 Go2 直梯自检 |
+
+### 楼梯高度规划与 Isaac Lab
+
+两个规划项目分别维护。原有 SCAN 的 ROS 启动和控制入口保持不变。新项目在仿真真值下计算机身高度参考，使用 Python 3.9+、C++14 和 Eigen 3。在仓库根目录可直接导出 S02 的上下行轨迹。
+
+```bash
+cd Stair-Height-Planner
+python3 -B isaac.py export --scene S02 --direction both --out runtime/s02
+```
+
+输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。
 
 ### 获取代码与离线检查
 

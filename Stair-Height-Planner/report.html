@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCAN · 楼梯高度规划实验</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f8;color:#182c42;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1060px;margin:auto;padding:32px 22px 48px}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,34px);letter-spacing:-.04em;font-weight:680;margin-top:4px}
+h2{font-size:18px;letter-spacing:-.02em}p,small{color:#56697c}small{font-size:13px}
+header>div{font-size:12px;font-weight:700;letter-spacing:.16em;color:#00756a}
+nav,.line,.legend,.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+nav{margin:20px 0 14px}button,select{background:#fff;border:1px solid #ccd4de;color:#203a54;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
+button:hover{border-color:#547797}button[aria-pressed=true]{color:white;background:#173a5a;border-color:#173a5a}
+nav>select{flex:1;min-width:200px;max-width:350px}nav>div{display:flex;gap:4px}
+section,details{border:1px solid #dae2ea;border-radius:14px;background:white;padding:20px 24px;margin-bottom:14px}
+.line{justify-content:space-between}.status{background:#d9f4eb;color:#006348;padding:4px 10px;font-size:13px;font-weight:600;border-radius:7px}
+.status.bad{background:#ffe9dd;color:#983c1e}#desc{margin:5px 0 10px;font-size:14px}
+.legend{font-size:13px;gap:10px 18px;color:#425970}.legend span,label{display:flex;gap:6px;align-items:center}
+.legend i{display:inline-block;width:21px;border-top:3px solid var(--c)}
+input{accent-color:#1160bc;cursor:pointer}svg{width:100%;height:auto;display:block;margin:4px auto 0;overflow:visible}
+.row{gap:14px;margin-top:2px}.row button{font-size:14px;padding:5px 10px}.row input{flex:1;min-width:100px}
+output{font:13px ui-monospace,monospace;color:#40566e}#read{font-size:14px;min-height:21px;color:#274567}
+table{width:100%;border-collapse:collapse;text-align:right;font-size:14px;white-space:nowrap}
+th,td{padding:8px 10px;border-bottom:1px solid #e5eaf0}th{color:#52647a;font-size:13px;font-weight:550}th:first-child,td:first-child{text-align:left;padding-left:2px}
+tbody tr:last-child td{border:0}td.em{color:#125baf;font-weight:650}td.fail{color:#b04123}
+.scroll{overflow-x:auto;margin:6px 0 10px}summary{cursor:pointer;font-weight:600}td button{font-size:13px;padding:3px 8px}footer{color:#52647a;font-size:13px}
+@media(max-width:645px){main{padding:18px 10px}section,details{padding:13px}.row{gap:6px}nav{gap:6px}nav select{width:100%;max-width:none}#read{width:100%}svg{margin:10px 0}}
+</style>
+<main>
+<header><div>SCAN-PLANNER　/　阶段 01</div>
+<h1>楼梯上的机身高度轨迹</h1>
+<p>固定水平路线和时间节点，比较同一时刻的机身中心高度。地形和起点高度均来自仿真真值。</p></header>
+<nav><select id="scene" aria-label="地形"></select><div><button id="forward">正向</button><button id="reverse">反向</button></div>
+<small id="origin"></small></nav>
+<section>
+<div class="line"><h2 id="name"></h2><span class="status" id="state"></span></div>
+<p id="desc"></p>
+<div class="legend">
+<span><i style="--c:#1466c6"></i>高度优化</span>
+<span><i style="--c:#c7650a;border-style:dashed;border-width:2px 0 0"></i><b id="base"></b></span>
+<span><i style="--c:#c6dfef;border-width:10px 0 0"></i>参考高度带</span>
+<span><i style="--c:#b7444e;border-style:dotted;border-width:2px 0 0"></i>净空下界</span>
+<label><input id="show" type="checkbox"><i style="--c:#8b52b9"></i>去掉净空约束</label></div>
+<svg id="plot" viewBox="0 0 920 350" role="img" aria-label="楼梯真值剖面和机身高度轨迹"></svg>
+<div class="row"><button id="play">播放</button><output id="time"></output>
+<input id="seek" type="range" min="0" max="500" step="1" value="230" aria-label="轨迹时间"><span id="read"></span></div>
+</section>
+<section><h2>同一条水平路线上的比较</h2><div class="scroll">
+<table><thead id="head"></thead><tbody id="body"></tbody></table></div>
+<p id="finding"></p><small>高度误差以水平行程加权计算。占据命中按 2,001 个等时刻采样，连续多个采样点可能属于同一处碰撞。红色数字表示未通过相应检查。</small>
+</section>
+<details><summary id="totals">全部实验</summary>
+<div class="scroll"><table><thead><tr><th>切换场景</th><th>输入</th><th>基线误差</th><th>优化误差</th><th>命中数变化</th><th>复核结果</th></tr></thead><tbody id="all"></tbody></table></div>
+</details>
+<footer id="method"></footer>
+</main>
+<script>
+const D=/*SIMULATION_DATA*/null, cfg=D.config, $=id=>document.getElementById(id);
+const groups={scan:"原版 SCAN 存档",isolated:"借用平地 XY",urban:"Urban Stairs 剖面",control:"超高台阶对照"};
+const statuses={ok:"通过几何复核",envelope:"净空与高度带冲突",grade:"坡度约束冲突",step:"单级高度超限",unresolved:"求解未收敛",recheck:"复核失败",boundary_conflict:"边界约束冲突",xy_acceleration:"水平加速度超限"};
+const flags={angle:"坡度",vxy:"水平速度",speed:"三维速度",accel:"加速度",peak:"高度带",hits:"占据",clearance:"净空",step:"级高"};
+const shown=(v,k=1)=>v==null?"—":v.toFixed(k), cm=v=>v==null?"—":shown(100*v)+" cm";
+const label=s=>statuses[s]||s, key=r=>r.id.split("_")[0], rev=r=>r.id.endsWith("rev");
+const title=r=>(r.group==="urban"?key(r)+"  ":"")+r.title;
+const fwd=D.cases.filter(r=>!rev(r));
+$("scene").innerHTML=fwd.map(r=>'<option value="'+key(r)+'">'+title(r)+'</option>').join("");
+let current,reverse=false,frame=0,px,py;
+function draw(){
+ const r=current, data=r.trace,g=r.terrain;
+ const left=56,right=902,top=30,bottom=300;
+ const xs=[0,g.length,...data.map(v=>v[1])], min=Math.min(...xs),max=Math.max(...xs);
+ const roof=Math.max(...data.map(v=>Math.max(v[3],v[4]+cfg.band,v[5],v[8]||0,v[11]||0)));
+ const inc=roof>.8?(roof>2?.5:.25):.1,H=Math.ceil((roof+.025)/inc)*inc;
+ px=x=>left+(x-min)/(max-min)*(right-left);
+ py=z=>bottom-z/H*(bottom-top);
+ const pair=(x,y)=>px(x).toFixed(2)+","+py(y).toFixed(2);
+ const path=(ps,attr)=>'<path d="M'+ps.join(" L")+'" '+attr+'/>';
+ const text=(x,y,txt,anchor="middle")=>'<text x="'+x+'" y="'+y+'" font-size="13" fill="#526580" text-anchor="'+anchor+'">'+txt+'</text>';
+ let s=text(left,16,"机身高度 Z  (m)","start")+text((left+right)/2,346,"楼梯纵向位置 X  (m)");
+ for(let z=0;z<=H+1e-6;z+=inc){
+   s+=path([pair(min,z),pair(max,z)],'stroke="#e3eaf1"')+text(left-10,py(z)+4,Number(z.toFixed(2)),"end");
+ }
+ const tick=g.length>4?1:.5;
+ for(let x=0;x<g.length+1e-6;x+=tick)s+=text(px(x),322,Number(x.toFixed(2)));
+ let floor=[pair(min,0)],h=0;
+ for(const [x,z] of g.steps){floor.push(pair(x,h),pair(x,z)); h=z}
+ if(g.ramp)floor.push(pair(0,0),pair(g.length,g.ramp*g.length));
+ floor.push(pair(max,g.ramp?g.ramp*g.length:h));
+ s+=path(floor.concat(pair(max,0),pair(min,0)),'fill="#e4e9eb"')+path(floor,'fill="none" stroke="#597080" stroke-width="2"');
+ s+=path(data.map(p=>pair(p[1],p[4]+cfg.band)).concat([...data].reverse().map(p=>pair(p[1],p[4]-cfg.band))),
+     'fill="#dceefa" fill-opacity=".83"');
+ const curve=(col,color,width,dash="")=>path(data.map(p=>pair(p[1],p[col])),
+   'stroke="'+color+'" stroke-width="'+width+'" fill="none" stroke-linejoin="round" stroke-dasharray="'+dash+'"');
+ if(cfg.clearance>0)s+=curve(5,"#b7444e",1.9,"3 4");
+ s+=curve(3,"#c7650a",2.6,"9 5");
+ if($("show").checked&&r.relaxed)s+=curve(11,"#8b52b9",2.4,"5 3");
+ if(r.candidate)s+=curve(8,"#1466c6",3.4);
+ if(["grade","step","envelope"].includes(r.solve.status)){
+   const x=r.solve.x;
+   s+=path([pair(x,0),pair(x,H)],'stroke="#bb3b38" stroke-width="1.4" stroke-dasharray="4 3"');
+   s+=text(px(x),20,"冲突位置");
+ }
+ $("plot").innerHTML=s+'<g id="cursor"></g>';
+ move();
+}
+function move(){
+ const r=current,p=r.trace[Number($("seek").value)],x=px(p[1]);
+ const dot=(j,color)=>'<circle cx="'+x+'" cy="'+py(p[j])+'" r="5" fill="'+color+'" stroke="#fff" stroke-width="1.8"/>';
+ $("cursor").innerHTML='<path d="M'+x+' 30 V300" stroke="#495d79" stroke-opacity=".5"/>'+dot(3,"#c7650a")+
+ (r.candidate?dot(8,"#1466c6"):"")+($("show").checked&&r.relaxed?dot(11,"#8b52b9"):"");
+ $("time").textContent=shown(p[0],2)+" / "+shown(r.time,2)+" s";
+ $("read").textContent="X "+shown(p[1],2)+" m　基线 "+shown(p[3],2)+" m　优化 "+(p[8]==null?"—":shown(p[8],2)+" m");
+}
+function stop(){cancelAnimationFrame(frame);frame=0;$("play").textContent="播放"}
+function play(){
+ if(frame)return stop();
+ if(+$("seek").value>=500)$("seek").value=0;
+ const start=performance.now()-(+$("seek").value/500)*current.time*1000;
+ $("play").textContent="暂停";
+ function tick(t){
+   const i=Math.max(0,Math.min(500,Math.round((t-start)*.5/current.time)));
+   $("seek").value=i;move();
+   if(i<500)frame=requestAnimationFrame(tick);else stop();
+ }
+ frame=requestAnimationFrame(tick);
+}
+function select(id,back){
+ stop();reverse=back;$("scene").value=id;
+ const r=current=D.cases.find(v=>v.id===id+(back?"_rev":"_fwd"));
+ $("forward").setAttribute("aria-pressed",!back);$("reverse").setAttribute("aria-pressed",back);
+ const a=r.baseline,b=r.candidate,c=r.relaxed,sol=r.solve,geom=r.terrain;
+ const base=r.group==="scan"?"SCAN 原轨迹":"端点线性插值";
+ $("base").textContent=base;
+ $("origin").textContent=groups[r.group]+"　·　"+r.id;
+ $("name").textContent=title(r)+"　"+(back?"←":"→")+"　"+shown(geom.length,2)+" m";
+ $("state").textContent=label(sol.status);$("state").className="status"+(sol.status==="ok"?"":" bad");
+ $("show").disabled=!c;
+ const source={scan:"复用 SCAN 保存的 XY 控制点和原始时间节点。",isolated:"原版未生成轨迹。本组借用平地 XY 和时间节点，单独测试高度规划。",urban:"从 OBJ 提取楼梯中心线，以统一的直行时间曲线测试。",control:"人为设置 30 cm 的单级高差，测试拒绝机制。"};
+ let reason=sol.status==="ok"?"":sol.status==="recheck"?"未通过"+b.flags.map(k=>flags[k]).join("、")+"检查。":
+   sol.excess>0?"在 X = "+shown(sol.x,3)+" m 处，"+label(sol.status)+"，相差 "+shown(sol.excess*100,2)+" cm。":"本轮没有可用的优化轨迹。";
+ $("desc").textContent=source[r.group]+reason;
+ $("head").innerHTML="<tr><th>指标</th><th>"+base+"</th><th>去掉净空约束</th><th>高度优化</th></tr>";
+ const table=[["平滑参考高度均方根误差","rmse",cm],["原始地面上方 40 cm 均方根误差","raw_rmse",cm],
+  ["机身中心距正下方地面","range",(_,m)=>shown(100*m.gap_min)+" – "+cm(m.gap_max)],
+  ["最小净空余量","margin",v=>cfg.clearance?shown(v*100,2)+" cm":"—","clearance"],
+  ["占据命中采样数","hits",v=>v],["峰值坡角","angle",v=>shown(v)+"°"],
+  ["最大水平速度","vxy",v=>shown(v,3)+" m/s"],["最大三维加速度","accel",v=>shown(v,2)+" m/s²"]];
+ $("body").innerHTML=table.map(([txt,k,fmt,flag])=>"<tr><td>"+txt+"</td>"+[a,c,b].map((m,i)=>
+   '<td class="'+(m&&m.flags.includes(flag||k)?"fail":i===2?"em":"")+'">'+(m?fmt(m[k],m):"—")+"</td>").join("")+"</tr>").join("");
+ $("finding").textContent=c&&b&&c.hits>b.hits?
+   "去掉前后净空约束时有 "+c.hits+" 个采样点命中占据区。加入约束后降至 "+b.hits+" 个。":
+   !b?"没有通过优化的曲线。去掉净空约束仅用于对照。":"两条曲线共用水平速度与时长。";
+ draw();
+}
+$("scene").onchange=()=>select($("scene").value,reverse);
+$("forward").onclick=()=>select(key(current),false);$("reverse").onclick=()=>select(key(current),true);
+$("seek").oninput=()=>{stop();move()};$("play").onclick=play;$("show").onchange=draw;
+$("all").innerHTML=D.cases.map((r,i)=>'<tr><td><button data-row="'+i+'">'+title(r)+(rev(r)?" ←":" →")+'</button></td><td>'+groups[r.group]+"</td><td>"+cm(r.baseline.rmse)+"</td><td>"+cm(r.candidate?.rmse)+"</td><td>"+r.baseline.hits+" → "+(r.candidate?.hits??"—")+"</td><td>"+label(r.solve.status)+"</td></tr>").join("");
+$("all").onclick=e=>{let r=D.cases[e.target.dataset.row];if(r){select(key(r),rev(r));window.scrollTo(0,0)}};
+$("totals").textContent="查看全部 "+D.cases.length+" 组　·　"+Object.keys(groups).map(k=>{
+ const rows=D.cases.filter(v=>v.group===k);return groups[k]+" "+rows.filter(v=>v.solve.status==="ok").length+"/"+rows.length}).join("　");
+$("method").textContent="实验假设　机身中心位于 60 cm 窗口的平滑地形上方 40 ± "+shown(cfg.band*100)+" cm，前后各检查 43 cm，净空下限 "+cm(cfg.clearance)+"，单级上限 "+cm(cfg.step)+"，坡角上限 "+cfg.degrees+"°。坡道沿用真实斜面。剖面按纵向 X 绘制。命中检测使用 5 cm 体素和前后双中心。仅验证离线几何轨迹，未模拟足端、俯仰、传感器误差和运动策略。";
+select("late",false);
+</script>
+</html>
