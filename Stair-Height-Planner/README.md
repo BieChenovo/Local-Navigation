@@ -4,7 +4,7 @@
 
 ## 在 Isaac Lab 中验证参考高度
 
-要让策略闭环跟踪，请使用 [stairs-benchmark/track.py](../stairs-benchmark/README.md#用-scan-跟踪楼梯规划器的轨迹)。该入口自动生成计划，并使用 SCAN 的共享 C++ 跟踪函数。下文的 `isaac.py` 可独立导出和分析曲线。
+要让策略闭环跟踪，请使用 [闭环跟踪指南](#闭环仿真)。该入口自动生成计划，并使用 SCAN 的共享 C++ 跟踪函数。下文的 `isaac.py` 可独立导出和分析曲线。
 
 从仓库根目录进入 `Stair-Height-Planner`。Python 3.9+、C++14 和 Eigen 3 即可生成轨迹。在 Linux 上可用系统的 `libeigen3-dev`，或在现有虚拟环境执行 `python -m pip install cmeel-eigen`。也可以显式设置 `EIGEN_INCLUDE` 指向含有 `Eigen/Eigen` 的目录。导入 NPZ 记录时需要 NumPy。
 
@@ -20,7 +20,7 @@ python3 -B isaac.py export --scene S02 --direction both --out runtime/s02
 | S02、I02、I03 | 上下行均可导出 |
 | S01 | 前后净空与参考高度带冲突 |
 | I01 | 单级 21.1 cm，高于实验上限 20 cm |
-| straight_stairs_001 | [直梯自检](../stairs-benchmark/)的上行与下行均可导出 |
+| straight_stairs_001 | [直梯自检](../stairs-benchmark/benchmark.py)的上行与下行均可导出 |
 
 其余场景需要转弯、避障或多层地形处理，第一阶段未覆盖。被拒绝时退出码为 2，在方向目录的 `plan.json` 中查看 `solve.status`、冲突处的资产局部 X 和超出的米数。不会输出可跟踪的 CSV。
 
@@ -106,3 +106,63 @@ min  Σ Δsᵢ (B(tᵢ)q − rᵢ)² + λ Σ (qⱼ₋₁ − 2qⱼ + qⱼ₊₁)
 评价每条轨迹时重新调用项目的 `evaluateDeBoorT` 和 `getDerivative`，以 2,001 个等时刻样本复查。平滑参考误差和原始地面误差均按水平行程加权。离散占据检查复用原离线实验的 5 cm 体素规则，在沿 Y 不变的地形上投影膨胀偏移，并按朝向检查机身前后两个中心。一次连续接触可以命中多个样本。净空余量等于机身中心高度减去前后最高地面再减去 16 cm。
 
 对照实验从优化中删除前后净空下界，复核时仍使用相同的完整判据。表中可查看被复核拒绝的对照解。只有 `solve.status == "ok"` 代表通过本次几何检查。阶梯边界处即使没有占据命中，也可能几乎耗尽净空余量。当前试验无法验证足端可达性、闭环跟踪和实机通过性。
+
+## 闭环仿真
+
+[track.py](../stairs-benchmark/track.py) 生成直梯参考，使用仿真机身位姿和 [SCAN 共享跟踪器](../SCAN-Planner/src/planner/plan_manage/include/plan_manage/closed_loop_tracking.h) 驱动 Go2。它不启动 ROS、LIO 或实机 SDK。默认可运行 S02、I02、I03 和 `straight_stairs_001` 的计划准备；任一所选方向被拒绝时只保留诊断，不启动仿真。闭环入口尚未在 GPU 上验收。
+
+<details>
+<summary>安装、直梯自检、跟踪与回放命令</summary>
+
+从仓库根目录进入 `stairs-benchmark/`。仅准备计划需要 Python、C++14 和 Eigen 3；网格测试另需 trimesh。
+
+```bash
+cd stairs-benchmark
+python3 -B track.py --scene S02 --prepare-only --out /tmp/s02-plans
+python3 -B -m unittest -v test_scan_tracking
+```
+
+物理仿真使用 Linux x86_64、Python 3.12、Git LFS、NVIDIA 驱动及 CUDA 12.8 版 PyTorch。[安装脚本](../stairs-benchmark/install.sh) 固定 Go2 RL Lab、mixed 82.5k 策略和 RSL-RL 3.3.0。安装和输出均须使用新目录。
+
+```bash
+bash install.sh /data/go2-runtime  # 首次安装
+source env.sh /data/go2-runtime
+python benchmark.py --out /data/runs/straight-001
+python track.py --scene S02 --direction both --out /data/runs/s02-tracking
+```
+
+[直梯自检](../stairs-benchmark/benchmark.py) 只在单独的 8 级直梯上以固定速度行走，不计入 Urban Stairs。闭环跟踪则在预热 0.7 秒后每 20 ms 更新一次。两种入口均检查越过末级、四足支撑、姿态及停稳，跟踪另检查终点水平误差。按方向查看 `summary.json` 的 `success`、`checks` 和 `end`。对应的 `trajectory.npz` 保存运动记录；跟踪另存参考点、控制时钟和冻结状态。
+
+```bash
+python ../Stair-Height-Planner/isaac.py compare \
+  --plan /data/runs/s02-tracking/plans/up/plan.json \
+  --poses /data/runs/s02-tracking/up/trajectory.npz
+```
+
+以下回放工具针对自检直梯，不还原 Urban 场景。运行记录默认不含视频。使用 Rerun 时在服务器激活环境并保持服务运行：
+
+```bash
+uv pip install -r requirements-viewer.txt
+bash viewer.sh
+```
+
+在本机建立隧道，将 `gpu-host` 换成自己的 SSH 别名。保持端口仅监听回环地址。
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:9090:127.0.0.1:9090 -L 127.0.0.1:9876:127.0.0.1:9876 gpu-host
+```
+
+在服务器另一终端激活相同环境，按需运行：
+
+```bash
+python benchmark.py --live --out /data/runs/live-003
+python viewer.py /data/runs/straight-001/up
+python viewer.py /data/runs/straight-001/down
+python viewer.py /data/runs/straight-001/up --rrd /data/runs/up.rrd
+MUJOCO_GL=egl python render.py /data/runs/straight-001/up --out /data/runs/straight-001/up.mp4
+```
+
+打开 [Rerun Web Viewer](http://127.0.0.1:9090/?url=rerun%2Bhttp%3A%2F%2F127.0.0.1%3A9876%2Fproxy)，在 Recordings 中选方向，沿 `sim_time` 回放。服务只临时缓存数据，释放实例前备份轨迹和清单。
+
+</details>

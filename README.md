@@ -8,7 +8,7 @@
 | [Stair-Height-Planner](Stair-Height-Planner/) | 独立的楼梯高度规划实验，固定 XY 和时间，优化 Z，支持 Isaac Lab 参考轨迹导出与位姿对比 |
 | [elevator_lio_ws](elevator_lio_ws/) | Elevator-LIO 工作区，ROS 包为 `lio` |
 | [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
-| [stairs-benchmark](stairs-benchmark/) | [Urban Stairs v1](stairs-benchmark/urban/) 的 32 个固定场景、资产校验与 Go2 直梯自检 |
+| [stairs-benchmark](stairs-benchmark/) | Urban Stairs v1：8 类、32 个楼梯场景，含图鉴、候选起点与资产校验 |
 
 ### 楼梯高度规划与 Isaac Lab
 
@@ -19,7 +19,7 @@ cd Stair-Height-Planner
 python3 -B isaac.py export --scene S02 --direction both --out runtime/s02
 ```
 
-输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。要在 Isaac Lab 中运行 SCAN 闭环跟踪，使用 [stairs-benchmark/track.py](stairs-benchmark/README.md#用-scan-跟踪楼梯规划器的轨迹)。ROS 与仿真共用同一个 C++ 跟踪函数。
+输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。要在 Isaac Lab 中运行 SCAN 闭环跟踪，使用 [闭环跟踪指南](Stair-Height-Planner/README.md#闭环仿真)。ROS 与仿真共用同一个 C++ 跟踪函数。
 
 ### 获取代码与离线检查
 
