@@ -1,4 +1,4 @@
-"""Single isolated Newton rollout. Run via benchmark.py."""
+"""Single isolated Newton rollout. Run via benchmark.py or track.py."""
 
 import argparse
 from pathlib import Path
@@ -16,7 +16,9 @@ import runtime_args
 
 parser = argparse.ArgumentParser()
 parser.set_defaults(video=False)
-parser.add_argument("--scene", type=Path, required=True)
+source = parser.add_mutually_exclusive_group(required=True)
+source.add_argument("--scene", type=Path)
+source.add_argument("--height-plan", type=Path)
 parser.add_argument("--seed", type=int, required=True)
 parser.add_argument("--live", action="store_true")
 parser.add_argument("--direction", choices=["up", "down"], required=True)
@@ -24,6 +26,10 @@ parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--speed", type=float, default=0.80)
 add_launcher_args(parser)
 args = parser.parse_args()
+if args.height_plan and args.live:
+    parser.error(
+        "the procedural straight-flight viewer does not represent Urban meshes"
+    )
 args.physics = "newton_mjwarp"
 args.device = "cuda:0"
 runtime_args.bootstrap_runtime(args)
@@ -37,19 +43,31 @@ import numpy as np
 import torch
 from scipy.spatial.transform import Rotation
 
-flight = Flight.load(args.scene)
-W = flight.width
-half = flight.edge
-L = flight.landing
-A = half + L
+plan = None
+tracker = None
+if args.height_plan:
+    from scan_tracking import Tracker, encode_command, load_flight, SCALES
+
+    plan = json.loads(args.height_plan.read_text())
+    if plan["direction"] != args.direction:
+        raise ValueError("direction does not match the reference")
+    tracker = Tracker(plan)
+    asset_mesh, spec, A, W = load_flight(plan)
+    half = spec["last_edge"]
+else:
+    flight = Flight.load(args.scene)
+    spec = flight.describe()
+    W = flight.width
+    half = flight.edge
+    A = half + flight.landing
 way = 1 if args.direction == "up" else -1
-start_z = 0 if way == 1 else flight.rises * flight.rise
+start_z = 0 if way == 1 else spec["height"]
 out = args.out
 out.mkdir(exist_ok=False, parents=True)
 
 
 def stairs(difficulty, cfg):
-    mesh = flight.mesh()
+    mesh = asset_mesh.copy() if plan else flight.mesh()
     mesh.export(out / "stairs.obj")
     mesh.apply_translation([A, W / 2, 0.0])
     return [mesh], np.array([A, W / 2, 0.0])
@@ -95,7 +113,14 @@ def settings():
     cfg.observations.single_obs.enable_corruption = False
     cfg.observations.policy.enable_corruption = False
     cfg.commands.base_velocity.debug_vis = False
-    cfg.commands.base_velocity.ranges.lin_vel_x = (args.speed, args.speed)
+    if plan:
+        cfg.episode_length_s = max(cfg.episode_length_s, plan["duration"] + 14.0)
+        obs_scale = cfg.observations.single_obs.velocity_commands.scale
+        if tuple(obs_scale) != SCALES:
+            raise ValueError(f"unexpected single_obs command scaling: {obs_scale}")
+        cfg.commands.base_velocity.ranges.lin_vel_x = (0.0, 0.0)
+    else:
+        cfg.commands.base_velocity.ranges.lin_vel_x = (args.speed, args.speed)
     return cfg
 
 
@@ -140,6 +165,7 @@ def drive(env):
     actions = []
     frames = []
     commands = []
+    tracking = []
     end = "timeout"
     brake = None
     print("initial", rows[0]["xyz"], rows[0]["quat_xyzw"], flush=True)
@@ -148,13 +174,33 @@ def drive(env):
     )
     assert abs(Rotation.from_quat(rows[0]["quat_xyzw"]).as_matrix()[0, 0] - way) < 0.001
     with torch.inference_mode():
-        for tick in range(700):
-            if brake is None and way * rows[-1]["xyz"][0] >= half + 0.95:
-                brake = tick
-            vx = 0.0 if tick < 35 or brake is not None else args.speed
+        ticks = math.ceil((plan["duration"] + 12.0) / dt) if plan else 700
+        for tick in range(ticks):
             frame = obs["single_obs"].reshape(1, 45).clone()
-            frame[0, 6:9] = 0.0
-            frame[0, 6] = vx * 0.5
+            if tracker:
+                # Reuse the SCAN tracking law once per policy step. No wall clock,
+                # SDK, navigation executor or direct vertical command.
+                command = (0.0, 0.0, 0.0)
+                if tick < 35:
+                    record = (0.0, *plan["poles"][0], False)
+                elif brake is None:
+                    yaw = Rotation.from_quat(rows[-1]["quat_xyzw"]).as_euler("ZYX")[0]
+                    result = tracker.step(rows[-1]["xyz"], yaw, dt)
+                    command = result.command
+                    record = (result.elapsed, *result.reference, result.frozen)
+                    if result.finished:
+                        brake = tick
+                else:
+                    record = tracking[-1]
+                tracking.append(record)
+                encode_command(frame, command)
+            else:
+                if brake is None and way * rows[-1]["xyz"][0] >= half + 0.95:
+                    brake = tick
+                vx = 0.0 if tick < 35 or brake is not None else args.speed
+                command = (vx, 0.0, 0.0)
+                frame[0, 6:9] = 0.0
+                frame[0, 6] = vx * 0.5
             a = policy(frame)
             assert (
                 a.shape == (1, 12)
@@ -163,7 +209,7 @@ def drive(env):
             )
             frames.append(arr(frame))
             actions.append(arr(a))
-            commands.append([vx, 0.0, 0.0])
+            commands.append(command)
             obs, reward, terminated, truncated, _ = env.step(a)
             if terminated.any() or truncated.any():
                 end = "terminated" if terminated.any() else "truncated"
@@ -175,7 +221,7 @@ def drive(env):
             pos = rows[-1]["xyz"]
             if tick % 50 == 49:
                 print(f"{(tick + 1) * dt:.2f}s", pos, flush=True)
-            if abs(pos[1]) >= W / 2 or abs(pos[0]) > A or pos[2] < -0.05:
+            if abs(pos[1]) >= spec["width"] / 2 or abs(pos[0]) > A or pos[2] < -0.05:
                 end = "out_of_bounds"
                 break
             if brake is not None and tick + 1 - brake >= 100:
@@ -188,25 +234,46 @@ def drive(env):
         command=np.array(commands),
         time=np.arange(len(rows)) * dt,
     )
+    if tracker:
+        track = np.asarray(tracking)
+        data.update(
+            controller_time=track[:, 0],
+            reference_xyz=track[:, 1:4],
+            frozen=track[:, 4].astype(bool),
+        )
     assert all(np.isfinite(x).all() for x in data.values())
     np.savez_compressed(out / "trajectory.npz", **data)
     summary = dict(
         direction=args.direction,
-        **score(data, args.direction, flight.describe(), end),
+        **score(data, args.direction, spec, end),
         end=end,
         ticks=len(rows) - 1,
         seconds=(len(rows) - 1) * dt,
         brake_s=None if brake is None else brake * dt,
-        speed=args.speed,
+        speed=None if plan else args.speed,
         seed=args.seed,
         feet=feet,
         joints=list(robot.joint_names),
         policy_sha256=sha,
-        stairs=flight.describe(),
-        protocol="straight-smoke",
+        stairs=spec,
+        protocol="straight-scan-height" if plan else "straight-smoke",
         controller="mixed-82500",
         mesh_sha256=hashlib.sha256((out / "stairs.obj").read_bytes()).hexdigest(),
     )
+    if tracker:
+        # The original landing/contact checks still apply to these straight
+        # flights. Also require settling at the requested horizontal endpoint.
+        err = float(
+            np.linalg.norm(data["xyz"][-1, :2] - np.asarray(plan["end_surface"][:2]))
+        )
+        summary["checks"]["goal_xy"] = err < tracker.params["finish_dist"]
+        summary["success"] = all(summary["checks"].values())
+        summary.update(
+            xy_error_m=err,
+            frozen_ticks=int(data["frozen"].sum()),
+            tracker=tracker.params,
+            plan_sha256=hashlib.sha256(args.height_plan.read_bytes()).hexdigest(),
+        )
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print("RESULT", json.dumps(summary), flush=True)
     if viewer is not None:

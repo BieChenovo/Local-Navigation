@@ -4,6 +4,8 @@
 
 ## 在 Isaac Lab 中验证参考高度
 
+要让策略闭环跟踪，请使用 [stairs-benchmark/track.py](../stairs-benchmark/README.md#用-scan-跟踪楼梯规划器的轨迹)。该入口自动生成计划，并使用 SCAN 的共享 C++ 跟踪函数。下文的 `isaac.py` 可独立导出和分析曲线。
+
 从仓库根目录进入 `Stair-Height-Planner`。Python 3.9+、C++14 和 Eigen 3 即可生成轨迹。在 Linux 上可用系统的 `libeigen3-dev`，或在现有虚拟环境执行 `python -m pip install cmeel-eigen`。也可以显式设置 `EIGEN_INCLUDE` 指向含有 `Eigen/Eigen` 的目录。导入 NPZ 记录时需要 NumPy。
 
 ```bash

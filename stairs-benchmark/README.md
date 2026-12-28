@@ -4,6 +4,39 @@
 
 预生成的 USD、OBJ、[离线图录](urban/assets/index.html)和 [Rerun 三维预览](urban/assets/urban-v1.rrd)均随 Git 保存。换机器时按[恢复与校验说明](urban/README.md)检查文件，无需重新建模。
 
+## 用 SCAN 跟踪楼梯规划器的轨迹
+
+[track.py](track.py) 是独立的闭环实验入口。它调用 [Stair-Height-Planner](../Stair-Height-Planner/) 生成完整直梯参考，按资产清单加载原始三角网格，逐帧用 Isaac Lab 的机身位姿真值反馈，调用与 ROS 节点共享的 [SCAN 跟踪函数](../SCAN-Planner/src/planner/plan_manage/include/plan_manage/closed_loop_tracking.h)。它不会加载 ROS、LIO、Unitree SDK 或真机执行器。
+
+在已按下文配置的 GPU 服务器上，从本目录执行。另需 C++14 和 Eigen 3，可安装系统包 `libeigen3-dev` 或在虚拟环境中安装 `cmeel-eigen`。
+
+```bash
+source env.sh /data/go2-runtime
+python track.py --scene S02 --direction both --out /data/runs/s02-tracking
+```
+
+输出目录须为新路径。`--direction` 可选 `up`、`down`、`both`。另支持 I02、I03 和 straight_stairs_001。S01 与 I01 在默认几何约束下会被拒绝。任一所选方向被拒绝时保留计划诊断，不进入物理仿真。尚未在 GPU 上验收此闭环入口。
+
+仅检查计划、编译与跟踪器输入时，可在 CPU 上运行下列命令。第一条无需 Isaac Lab。回归测试中的网格检查需要 trimesh。
+
+```bash
+python3 -B track.py --scene S02 --prepare-only --out /tmp/s02-plans
+python3 -B -m unittest -v test_scan_tracking
+```
+
+### 对照与判读
+
+1. `plans/{up,down}/plan.json` 保存样条及参数。每个方向单独启动物理进程，预热 0.7 秒。仿真以策略步长 20 ms 更新跟踪，ROS 定时器仍为 10 ms。两端使用相同的前瞻、速度前馈、XY 位置反馈、航向滞回、合速度和偏航限幅。旋转时冻结样条时钟。
+2. `{up,down}/trajectory.npz` 记录每步的机体系 `command`、`controller_time`、`reference_xyz`、`frozen` 以及实测位姿与足端信息。动作前的反馈对应同下标状态。策略输入使用锁定版 [SingleObsCfg](https://github.com/wty-yy/go2_rl_lab/blob/6c95d9feef4814c25eb6536e61bb38e1d1d718d4/source/go2_rl_lab/go2_rl_lab/tasks/mixed/env_cfg.py#L363-L368) 的通道缩放。Z 只用于参考、规划复核和误差分析。
+3. 到达后保持两秒。查看各方向 `summary.json` 的 `success`、`checks`、`xy_error_m`、`frozen_ticks` 和 `end`。直梯评分复用足端越过末级、支撑、姿态与停稳条件，附加终点水平误差检查。仅适用于以上单直梯。原来的程序化直梯渲染器无法准确还原 Urban 模型。
+4. 想比较同一段运动更贴合哪条高度曲线，运行下列命令。比较使用实际 X，相同 XY 与时间节点下，只改变 Z 不会改变这个跟踪器的输出。通过性变化还需要来自可行性筛选、平面绕行或时间分配变化。不要将高度拟合误差的改善直接解读为爬楼成功率的改善。
+
+```bash
+python ../Stair-Height-Planner/isaac.py compare \
+  --plan /data/runs/s02-tracking/plans/up/plan.json \
+  --poses /data/runs/s02-tracking/up/trajectory.npz
+```
+
 ## 附：Go2 直行自检（不计入基准）
 
 下方 `benchmark.py` 仅使用单座直梯检查仿真环境和运动策略，输出标记为 `straight-smoke`。它的直行控制器与评分不适用于 Urban Stairs，不能直接传入 `urban/cases.json`。

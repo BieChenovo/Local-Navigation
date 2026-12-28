@@ -11,8 +11,7 @@
 #include <tf/tf.h>
 
 #include "bspline_opt/uniform_bspline.h"
-#include "plan_manage/heading_hold.h"
-#include "plan_manage/planar_velocity.h"
+#include "plan_manage/closed_loop_tracking.h"
 #include "scan_planner/Bspline.h"
 
 namespace
@@ -99,42 +98,9 @@ bool loadParams(const ros::NodeHandle &nh)
   return ok;
 }
 
-double normalizeAngle(double angle)
+void publishStop()
 {
-  while (angle > M_PI)
-    angle -= 2.0 * M_PI;
-  while (angle < -M_PI)
-    angle += 2.0 * M_PI;
-  return angle;
-}
-
-double clamp(double value, double min_value, double max_value)
-{
-  return std::max(min_value, std::min(max_value, value));
-}
-
-double estimateDesiredYaw(double t_cur, const Eigen::Vector3d &pos_des)
-{
-  const double t_look = std::min(traj_duration, t_cur + time_forward);
-  Eigen::Vector3d dir = traj[0].evaluateDeBoorT(t_look) - pos_des;
-
-  if (dir.head<2>().squaredNorm() < 1e-4)
-  {
-    Eigen::Vector3d vel = traj[1].evaluateDeBoorT(t_cur);
-    dir = vel;
-  }
-
-  if (dir.head<2>().squaredNorm() < 1e-4)
-    return odom_yaw;
-
-  return std::atan2(dir(1), dir(0));
-}
-
-void publishStop(double vyaw = 0.0)
-{
-  geometry_msgs::Twist cmd;
-  cmd.angular.z = clamp(vyaw, -max_vyaw, max_vyaw);
-  cmd_vel_pub.publish(cmd);
+  cmd_vel_pub.publish(geometry_msgs::Twist());
 }
 
 void publishExecutionFrozen(bool frozen)
@@ -219,47 +185,18 @@ void cmdCallback(const ros::TimerEvent &)
     return;
   }
 
-  double dt = (now - last_update_time).toSec();
-  if (dt < 0.0 || dt > 0.2)
-    dt = 0.0;
-
-  const double t_eval = std::min(exec_time, traj_duration);
-  Eigen::Vector3d pos_des = traj[0].evaluateDeBoorT(t_eval);
-  Eigen::Vector3d vel_des = traj[1].evaluateDeBoorT(t_eval);
-
-  const double yaw_des = estimateDesiredYaw(t_eval, pos_des);
-  const double yaw_err = normalizeAngle(yaw_des - odom_yaw);
-  const double vyaw_cmd = clamp(kp_yaw * yaw_err, -max_vyaw, max_vyaw);
-
-  if (heading_hold.update(yaw_err, heading_error_threshold, heading_resume_threshold))
-  {
-    publishExecutionFrozen(true);
-    publishStop(vyaw_cmd);
-    last_update_time = now; // freeze exec_time while rotating in place
-    return;
-  }
-
-  publishExecutionFrozen(false);
-  exec_time = std::min(traj_duration, exec_time + dt);
+  const scan_planner::TrackingParams params{time_forward, heading_error_threshold,
+                                            heading_resume_threshold, kp_pos, kp_yaw,
+                                            max_vxy, max_vyaw, finish_dist};
+  const auto out = scan_planner::trackStep(traj[0], traj[1], traj_duration, odom_pos,
+                                           odom_yaw, (now - last_update_time).toSec(),
+                                           params, exec_time, heading_hold);
   last_update_time = now;
-
-  pos_des = traj[0].evaluateDeBoorT(exec_time);
-  vel_des = traj[1].evaluateDeBoorT(exec_time);
-
-  Eigen::Vector2d pos_err(pos_des(0) - odom_pos(0), pos_des(1) - odom_pos(1));
-  Eigen::Vector2d vel_ff(vel_des(0), vel_des(1));
-  const Eigen::Vector2d vel_world = scan_planner::limitPlanarVelocity(vel_ff + kp_pos * pos_err, max_vxy);
-
-  const double c = std::cos(odom_yaw);
-  const double s = std::sin(odom_yaw);
+  publishExecutionFrozen(out.frozen);
   geometry_msgs::Twist cmd;
-  cmd.linear.x = c * vel_world(0) + s * vel_world(1);
-  cmd.linear.y = -s * vel_world(0) + c * vel_world(1);
-  cmd.angular.z = vyaw_cmd;
-
-  if (exec_time >= traj_duration && pos_err.norm() < finish_dist)
-    cmd = geometry_msgs::Twist();
-
+  cmd.linear.x = out.body_velocity.x();
+  cmd.linear.y = out.body_velocity.y();
+  cmd.angular.z = out.yaw_rate;
   cmd_vel_pub.publish(cmd);
 }
 } // namespace

@@ -19,7 +19,7 @@ cd Stair-Height-Planner
 python3 -B isaac.py export --scene S02 --direction both --out runtime/s02
 ```
 
-输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。
+输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。要在 Isaac Lab 中运行 SCAN 闭环跟踪，使用 [stairs-benchmark/track.py](stairs-benchmark/README.md#用-scan-跟踪楼梯规划器的轨迹)。ROS 与仿真共用同一个 C++ 跟踪函数。
 
 ### 获取代码与离线检查
 

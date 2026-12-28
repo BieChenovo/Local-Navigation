@@ -1,6 +1,6 @@
 {
-  "snapshot_date": "2026-12-27",
-  "source": "Go2-1 personal workspace. Relative turns, executor feedback and heading hysteresis tested offline. ROS deployment and hardware verification of this update are pending.",
+  "snapshot_date": "2026-12-28",
+  "source": "Go2-1 personal workspace snapshot with a repository-local shared SCAN tracking core. Tracking math tested offline. ROS build, deployment, GPU physics and hardware verification pending.",
   "sha256": {
     "SCAN-Planner/.gitignore": "5b105fcff0a8efa311f8f574ae203cd99c112442a76f01f95e0e6aa17af9f663",
     "SCAN-Planner/LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
@@ -25,6 +25,7 @@
     "SCAN-Planner/src/planner/plan_env/src/raycast.cpp": "0d5d4dd09f006a22857d023935267108cb1dbc27c45a59200d992f05eea8aa41",
     "SCAN-Planner/src/planner/plan_manage/CMakeLists.txt": "11c15be3d461138e0f4351e1c2cc31cec87fedc3b839b3ec148d5ab59cd9f228",
     "SCAN-Planner/src/planner/plan_manage/action/Turn.action": "2f4515d0c910d8fb831b23acc72d8e1a136e80eac695de4164743e453545ec77",
+    "SCAN-Planner/src/planner/plan_manage/include/plan_manage/closed_loop_tracking.h": "3de40c5df3a91495835f2402bab5cd82f92d533fd8997a6e255a478f525156a5",
     "SCAN-Planner/src/planner/plan_manage/include/plan_manage/heading_hold.h": "379bc5da406c8741ceecfe2c6ed037c1724d20f7579ac425e4dc5d20e3812af7",
     "SCAN-Planner/src/planner/plan_manage/include/plan_manage/plan_container.hpp": "fabc9b7171305611a489211e12db39554e94ce8f067297ec388a776deeb28ddc",
     "SCAN-Planner/src/planner/plan_manage/include/plan_manage/planar_velocity.h": "000979f6627c93b8cbd04e3a4bb3321ecde7a1943bc8c1653b222a16237d7b5a",
@@ -46,7 +47,7 @@
     "SCAN-Planner/src/planner/plan_manage/scripts/foxglove_preview.py": "a199bb9ecc747ec9998fc673de336e858ad277b41bdad3271e52d45e6edfa5ea",
     "SCAN-Planner/src/planner/plan_manage/scripts/go2_navigation_executor.py": "e574614c283e2c28c3f481a6295e269e0d9b3ce7b91c4371559a02c45e2afff8",
     "SCAN-Planner/src/planner/plan_manage/scripts/rotation_controller.py": "fe09560ce36885e4a2a72d5eca5df4c31d832b4754ed145e468d6a0584ec5d15",
-    "SCAN-Planner/src/planner/plan_manage/src/closed_loop_controller.cpp": "3e6147376e8a124c201c7ac9bb02124d963ffc5ff0497b42a1cdcb32d73341db",
+    "SCAN-Planner/src/planner/plan_manage/src/closed_loop_controller.cpp": "b62b646aa1c8aa10c8fb1979be15e69aab4a2cd523011ca21e923d5a17cefdc3",
     "SCAN-Planner/src/planner/plan_manage/src/go2_gait_publisher.cpp": "41c1704ac522aa69cfe9396757825b6ddf6af1e8c64f3a862a052b090e9c7728",
     "SCAN-Planner/src/planner/plan_manage/src/go2_kinematic_sim.cpp": "a880465f0d74d0cc9665137598efe472fb9cc5089d9b8a44a7e389bcb033ab30",
     "SCAN-Planner/src/planner/plan_manage/src/open_loop_controller.cpp": "424da9d498a040fe708a4c68cb708b47d26f3ace81652c61140a1a74ef28fa6c",
