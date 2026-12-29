@@ -3,6 +3,7 @@
 #include <limits>
 #include <string>
 #include <stdexcept>
+#include <utility>
 #include <tf/transform_broadcaster.h>
 
 void GridMap::initMap(ros::NodeHandle &nh)
@@ -232,6 +233,7 @@ void GridMap::rebuildInflationOffsets()
 void GridMap::resetAllMapData()
 {
   fused_cloud_stamp_ = ros::Time();
+  fusion_finished_stamp_ = ros::Time();
   std::fill(md_.occupancy_buffer_.begin(), md_.occupancy_buffer_.end(), mp_.clamp_min_log_ - mp_.unknown_flag_);
   std::fill(md_.occupancy_buffer_inflate_.begin(), md_.occupancy_buffer_inflate_.end(), 0);
   std::fill(md_.occupancy_buffer_inflate_cnt_.begin(), md_.occupancy_buffer_inflate_cnt_.end(), 0);
@@ -753,37 +755,30 @@ void GridMap::visCallback(const ros::TimerEvent & /*event*/)
   publishDepthCloud();
 }
 
+void GridMap::setCloudFusionCallback(std::function<void()> callback)
+{
+  cloud_fusion_callback_ = std::move(callback);
+}
+
 void GridMap::updateOccupancyCallback(const ros::TimerEvent & /*event*/)
 {
   if (!md_.occ_need_update_)
     return;
 
-  /* update occupancy */
-  // ros::Time t1, t2, t3, t4;
-  // t1 = ros::Time::now();
-
   if (!md_.use_cloud_update_)
     projectDepthImage();
-  // t2 = ros::Time::now();
   raycastProcess();
-  if (md_.use_cloud_update_ && md_.proj_points_cnt > 0)
-    fused_cloud_stamp_ = pending_cloud_stamp_;
-  // t3 = ros::Time::now();
 
-  // t4 = ros::Time::now();
-
-  // cout << setprecision(7);
-  // cout << "t2=" << (t2-t1).toSec() << " t3=" << (t3-t2).toSec() << " t4=" << (t4-t3).toSec() << endl;;
-
-  // md_.fuse_time_ += (t2 - t1).toSec();
-  // md_.max_fuse_time_ = max(md_.max_fuse_time_, (t2 - t1).toSec());
-
-  // if (mp_.show_occ_time_)
-  //   ROS_WARN("Fusion: cur t = %lf, avg t = %lf, max t = %lf", (t2 - t1).toSec(),
-  //            md_.fuse_time_ / md_.update_num_, md_.max_fuse_time_);
-
+  const bool fused_cloud = md_.use_cloud_update_ && md_.proj_points_cnt > 0;
   md_.occ_need_update_ = false;
   md_.use_cloud_update_ = false;
+  if (!fused_cloud)
+    return;
+
+  fused_cloud_stamp_ = pending_cloud_stamp_;
+  fusion_finished_stamp_ = ros::Time::now();
+  if (!fused_cloud_stamp_.isZero() && cloud_fusion_callback_)
+    cloud_fusion_callback_();
 }
 
 void GridMap::depthPoseCallback(const sensor_msgs::ImageConstPtr &img,

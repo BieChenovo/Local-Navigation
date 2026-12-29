@@ -102,7 +102,11 @@ namespace scan_planner
     guarded_plan_pub_ = nh.advertise<scan_planner::GuardedPlan>("/scan_navigation/plan", 10);
     data_disp_pub_ = nh.advertise<scan_planner::DataDisp>("/planning/data_display", 100);
     if (navi_mode_ == NAVI_MODE::REFERENCE_PATH)
+    {
       turn_clearance_pub_ = nh.advertise<scan_planner::TurnClearance>("/scan_navigation/turn_clearance", 1);
+      planner_manager_->grid_map_->setCloudFusionCallback([this]() { publishTurnClearance(); });
+      ROS_INFO("Turn clearance checks triggered by LiDAR map fusion.");
+    }
     self_inflation_pub_ = nh.advertise<visualization_msgs::Marker>("self_inflation", 10, true);
 
     if (navi_mode_ == NAVI_MODE::MANUAL_TARGET)
@@ -896,6 +900,8 @@ namespace scan_planner
     msg.header.stamp = stamp;
     msg.header.frame_id = "world";
     msg.pose_stamp = body_stamp_;
+    msg.fusion_stamp = map->fusionFinishedStamp();
+    msg.check_started_stamp = ros::Time::now();
     msg.center.x = odom_pos_.x();
     msg.center.y = odom_pos_.y();
     msg.center.z = odom_pos_.z();
@@ -928,12 +934,13 @@ namespace scan_planner
     turn::classify(columns, radius, offset, getOdomYaw(),
                    [&](double yaw) { return map->getInflateOccupancy(odom_pos_, yaw); }, msg.state);
     clearance_stamp_ = stamp;
+    msg.published_stamp = ros::Time::now();
     turn_clearance_pub_.publish(msg);
   }
 
   void SCANReplanFSM::checkCollisionCallback(const ros::TimerEvent &e)
   {
-    publishTurnClearance();
+    // Keep B-spline supervision periodic even when no new cloud arrives.
     updateLocalTrajTimeFreeze();
 
     LocalTrajData *info = &planner_manager_->local_data_;

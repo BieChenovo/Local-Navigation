@@ -46,7 +46,7 @@ cd Local-Navigation
 
 ## Go2-1 实机导航
 
-**验证范围**　2026-12-19 的平地初版已在 Go2-1 完成单点导航和连续目标实测。本次相对转向、航向双阈值与执行器反馈更新已通过 Mac 离线测试，尚待 ROS1 编译和实机验证。自主上下楼仍待验证，楼梯测试曾出现轨迹偏离楼梯方向的问题。
+**验证范围**　2026-12-19 的平地初版已在 Go2-1 完成单点导航和连续目标实测。本次转向碰撞检测、静止预检和时延诊断更新已通过 Mac 离线测试，尚待 ROS1 编译和实机验证。自主上下楼仍待验证，楼梯测试曾出现轨迹偏离楼梯方向的问题。
 
 ROS1 Noetic 下的 SCAN-Planner Mode 3 连续导航。上层提交当前 `world` 坐标系中的单个地面目标或一组有序途经点。SCAN 滚动规划三维机身轨迹，跟踪器输出前进、横移和偏航速度。
 
@@ -63,7 +63,7 @@ SCAN-Planner → /scan_navigation/plan → 执行器校验 → 闭环跟踪器
 
 部署环境为 Ubuntu 20.04、ROS1 Noetic、Jetson Orin NX、Hesai XT16 和 Go2 机身 IMU。需要 catkin、Eigen3、PCL、OpenCV、Armadillo、yaml-cpp、TBB、Qt5、NumPy，以及 Noetic 的 actionlib、actionlib_msgs、pcl_ros、cv_bridge、RViz、robot_state_publisher、xacro、foxglove_bridge 等依赖。
 
-将本目录的 `SCAN-Planner/` 和 `elevator_lio_ws/` 分别部署到下表位置，更新已有工作区时保留个人改动。**本版新增 Turn Action 和 TurnClearance 消息，执行节点更名为 `go2_navigation_executor`。同步后需重新编译 SCAN 并重新加载环境。**
+将本目录的 `SCAN-Planner/` 和 `elevator_lio_ws/` 分别部署到下表位置，更新已有工作区时保留个人改动。**内部消息 `TurnClearance` 新增融合完成、开始检查和发布三个时间戳。更新后请重新编译整个 SCAN 工作区并重新加载环境。** 转向 Action 和 XYZ 接口保持不变。
 
 | 组件 | 路径 |
 | --- | --- |
@@ -128,7 +128,10 @@ python3 ~/yichenwang/SCAN-Planner/tools/goal.py
 在同一输入端单独输入 `turn 90` 左转 90°，或 `turn -90` 右转 90°。支持大于 3°、不超过 360° 的转角绝对值。仅在平整开阔处由现场操作员提交，远离台阶和人，手持遥控器随时接管。等待转向结果时，`Ctrl+C` 会请求取消当前转向。异常时立即人工接管并确认停稳。
 
 - 影子模式只预检扫掠空间，不连接 SDK。实机根据 SDK 航向增量闭环转向，误差进入 3° 后请求停止，角速度绝对值不超过 0.06 rad/s 且误差在容差内保持 0.30 s 才判定完成。
-- SCAN 使用双圆柱模型按 1° 间隔检查转动范围。占用、观测不足、地图越界或地图过期会拦截任务。接管后遇阻会中止并尝试停车、恢复遥控，不自动反向或续转。模型无法确认台阶支撑或超出机身轮廓的载荷安全。
+- Mode 3 每融合一帧有效的 LiDAR 点云，就用双圆柱模型按 1° 间隔检查 360 个朝向，完成后发布 `/scan_navigation/turn_clearance`。地图融合和 B 样条轨迹检查各自保留 20 Hz 定时器。没有新帧时不会定时重发转向图。
+- 机身静止时，若转向图缺失或数据超龄且其他检查通过，执行器可在请求发出后的 2 秒内等新帧。接管后、首条转向指令前，最多再等 0.5 秒复查新反馈和转向图。等待期间可取消。
+- 转动中每轮检查剩余转角。地图或定位数据超过 350 ms、碰撞、观测不足或地图越界都会中止任务。接管后中止会尝试停车并恢复遥控，不自动反向或续转。模型无法确认台阶支撑或机身以外的载荷安全。
+- `goal.py` 显示最后一轮的 LIO 和图内数据年龄、接收频率及分段耗时。用「等待检查」查看融合完成至开始碰撞检查的间隔。试验日志中 `goal.turn_checks` 保留最近 1024 轮记录，单位为秒。
 - 上层接口为 ROS1 Action [`/scan_navigation/turn`](SCAN-Planner/src/planner/plan_manage/action/Turn.action)。`angle_rad` 用弧度，`enable_motion` 须与执行器一致。预检通过返回 `preview_only=true`、`success=false`。实机核对 `success`、`release_confirmed` 和 `reason`。转向与导航互斥，等 `waiting` 再提交新任务。
 
 ### ROS 话题接口
@@ -236,6 +239,6 @@ rostopic hz /LIO/odom_vehicle
 
 ## 源码与许可证
 
-本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 158 项 Python 离线测试，以及 C++ 水平速度、航向切换和转向空间测试。
+本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 167 项 Python 离线测试，以及 C++ 水平速度、航向切换和转向空间测试。
 
 SCAN 来自 [wuyi2121/SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner)（Han Zheng、Zhe Chen、Yiwen Fu、Ming Yang、Tong Qin），遵循 [Apache-2.0](SCAN-Planner/LICENSE)。LIO 来自 [xiaofan4122/Elevator-LIO](https://github.com/xiaofan4122/Elevator-LIO)，保留 [GPL 许可证](elevator_lio_ws/src/Elevator-LIO/LICENSE)、[作者引用信息](elevator_lio_ws/src/Elevator-LIO/CITATION.cff) 和 [第三方声明](elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY_NOTICE.txt)。Go2 模型来自 [unitreerobotics/go2_urdf](https://github.com/unitreerobotics/go2_urdf)。

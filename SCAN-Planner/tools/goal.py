@@ -44,6 +44,12 @@ def turn_reason(reason):
                        "outside map": "扫掠区域超出地图"}.get(obstacle, obstacle)
         return f"{description}（机身 world 航向 {heading}°）。"
     return {"stale map or body pose": "转向地图或机身位姿已过期。",
+            "stale SCAN turn map receipt": "转向图接收超时。",
+            "invalid SCAN turn map": "转向图坐标系、数据格式或接收时间异常。",
+            "invalid map or body timestamp": "图内点云或机身位姿时间戳无效。",
+            "turn expired before precheck": "请求在 2 秒有效期内未通过静止预检。",
+            "no fresh post-switch feedback": "接管后 0.5 秒内未取得有效的新反馈或转向图。",
+            "not stationary before turn": "机身未静止。",
             "missing SCAN turn map": "未收到 SCAN 转向地图。",
             "stale LIO or cloud for turn": "LIO 或点云已过期。",
             "turn cancelled": "已取消本次转向。",
@@ -254,6 +260,12 @@ class Terminal:
             if not result.release_confirmed:
                 raise RuntimeError("未确认停车或遥控恢复，请立即人工接管。")
             print("SDK 已确认停止并恢复遥控。", flush=True)
+        # Diagnostics travel with this action's terminal status, not a separate
+        # topic whose last sample might belong to an earlier turn.
+        text = client.get_goal_status_text()
+        prefix = result.reason + "\n"
+        if isinstance(text, str) and text.startswith(prefix):
+            print(text[len(prefix):], flush=True)
         # Action rejection does not change the task state or generate an idle event.
         if client.get_state() != GoalStatus.REJECTED:
             self.wait_idle()

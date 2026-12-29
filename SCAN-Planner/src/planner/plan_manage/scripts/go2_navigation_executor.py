@@ -12,7 +12,9 @@ PROJECT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(PROJECT / "tools"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rotation_controller import (CLEARANCE, MAX_MAP_AGE, MAX_STATE_AGE, RATE_TOLERANCE,
-                                 RelativeTurn, TurnFailure, TurnServer, check_sweep, world_yaw, wrap)
+                                 POST_SWITCH_TIMEOUT, PRECHECK_TIMEOUT, RelativeTurn,
+                                 TurnFailure, TurnMapPending, TurnServer, check_sweep,
+                                 timing_summary, turn_timing, world_yaw, wrap)
 from scan_goal_geometry import distance, goal_reference, reference_path, sample_spline, xyz
 
 # Localization error applies to the measured body, not to SCAN's own targets.
@@ -329,6 +331,7 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
     data = {}
     data_lock = threading.Lock()
+    clearance_arrivals = deque(maxlen=64)
     producers = dict(plan='/scan_planner_node', cmd='/closed_loop_controller',
                      frozen='/closed_loop_controller')
     newest_goal_stamp = 0.
@@ -340,6 +343,8 @@ def main():
             data['unexpected_input'] = key
             return
         received_mono = time.monotonic()
+        if key == 'clearance':
+            received_ros = rospy.Time.now().to_sec()
         if key == 'goal':
             value = goal_receipt(msg, rospy.Time.now().to_sec(), received_mono)
             info = value[2]
@@ -365,6 +370,11 @@ def main():
                     return
                 if msg.emergency:
                     data['emergency'] = True
+            if key == 'clearance':
+                previous = data.get('clearance')
+                if not previous or msg.header.stamp.to_sec() != previous[0].header.stamp.to_sec():
+                    clearance_arrivals.append(received_mono)
+                data['clearance_received'] = received_ros
             data[key] = value
 
     def stop_cb(_):
@@ -455,7 +465,7 @@ def main():
         sdk_calls = []
         turn_job = turn = None
         turn_complete = preview = False
-        switched_at = last_progress = None
+        switched_at = last_progress = ready_sample = None
 
         def call_sport(method, *args):
             """Time SDK calls; only startup/cleanup may wait for an RPC reply."""
@@ -642,42 +652,69 @@ def main():
                     if not all(math.isfinite(v) for v in state.position):
                         err = 'nonfinite SDK position'
                 last_wait_error = err
-                if err and turn_job:
-                    raise TurnFailure(err)
-                if err:
+                if err and not turn_job:
                     if owns_control or phase == 'tracking':
                         raise ValueError(err)
                     rospy.logwarn_throttle(2., 'Goal processing paused; waiting for fresh localization: %s', err)
                     continue
-                if input_ages['odometry'] > odom_warn_age:
+                if not err and input_ages['odometry'] > odom_warn_age:
                     rospy.logwarn_throttle(2., 'Localization latency warning: odometry age %.3fs exceeds '
                                           'warning %.3fs but is within max %.3fs; this warning does not pause tracking.',
                                           input_ages['odometry'], odom_warn_age, odom_max_age)
                 if phase == 'tracking':
                     keep_tracker_enabled()
                 if turn_job:
-                    # Never consume a tracker Twist or unfreeze SCAN during a turn.
-                    snapshot = data.get('clearance')
+                    # Pair the frame and its receipt times even if a callback arrives mid-check.
+                    with data_lock:
+                        snapshot = data.get('clearance')
+                        received_ros = data.get('clearance_received')
+                        arrivals = tuple(clearance_arrivals)
                     tick = time.monotonic()
                     stamp_now = rospy.Time.now().to_sec()
-                    if max(input_ages.values()) > MAX_MAP_AGE:
-                        raise TurnFailure('stale LIO or cloud for turn')
+                    check = turn_timing(phase, snapshot, received_ros, arrivals, tick, stamp_now, input_timing)
+                    turn_job.checks.append(check)
+                    if err:
+                        raise TurnFailure(err)
+
+                    # Never consume a tracker Twist or unfreeze SCAN during a turn.
                     measured = world_yaw(q)
-                    if phase == 'turn_precheck':
-                        if not 0 <= stamp_now - turn_job.stamp <= 2.:
-                            raise TurnFailure('turn expired before precheck')
-                        check_sweep(snapshot, tick, stamp_now, body, measured, turn.sweep_angle())
+                    if enable_motion:
+                        sdk_yaw = state.imu_state.rpy[2]
+                        rate = state.imu_state.gyroscope[2]
+                        if not math.isfinite(rate) or not 0 <= tick-st <= MAX_STATE_AGE:
+                            raise TurnFailure('invalid or stale SDK IMU')
+                        if phase in ('turn_precheck', 'turn_ready'):
+                            if abs(rate) > RATE_TOLERANCE or not math.hypot(*state.velocity[:2]) <= .05:
+                                raise TurnFailure('not stationary before turn')
+
+                    stale_lio = stamp_now - min(input_timing['odometry_stamp'],
+                                                input_timing['cloud_stamp']) > MAX_MAP_AGE
+                    if phase in ('turn_precheck', 'turn_ready'):
+                        # Retry from the top of the loop. Cancel, remote takeover, SDK
+                        # feedback and stationary checks remain live on every tick.
+                        if phase == 'turn_precheck':
+                            if tick >= turn_job.deadline or not 0 <= stamp_now-turn_job.stamp < PRECHECK_TIMEOUT:
+                                raise TurnFailure('turn expired before precheck')
+                        else:
+                            if tick-switched_at >= POST_SWITCH_TIMEOUT:
+                                raise TurnFailure('no fresh post-switch feedback')
+                            if min(st, rt, ot) <= switched_at or not snapshot or snapshot[1] <= switched_at:
+                                ready_sample = None
+                                check['waiting_for'] = 'post-switch feedback'
+                                continue
+                        try:
+                            check_sweep(snapshot, tick, stamp_now, body, measured, turn.sweep_angle())
+                            if stale_lio:
+                                raise TurnMapPending('stale LIO or cloud for turn')
+                        except TurnMapPending as pending:
+                            ready_sample = None
+                            check['waiting_for'] = str(pending)
+                            rospy.logwarn_throttle(1., 'Stationary turn check waiting: %s', pending)
+                            continue
                         if not enable_motion:
                             reason = 'sweep clear (preview only, no SDK)'
                             resume = preview = True
                             break
-                    sdk_yaw = state.imu_state.rpy[2]
-                    rate = state.imu_state.gyroscope[2]
-                    if not math.isfinite(rate) or not 0 <= tick-st <= MAX_STATE_AGE:
-                        raise TurnFailure('invalid or stale SDK IMU')
-                    if phase in ('turn_precheck', 'turn_ready'):
-                        if abs(rate) > RATE_TOLERANCE or not math.hypot(*state.velocity[:2]) <= .05:
-                            raise TurnFailure('not stationary before turn')
                     if phase == 'turn_precheck':
                         if turn_job.cancel.is_set() or stop.is_set() or rospy.is_shutdown():
                             raise TurnFailure('turn cancelled before control')
@@ -691,16 +728,16 @@ def main():
                         status_pub.publish(phase)
                         continue
                     if phase == 'turn_ready':
-                        # Do not use a cached pre-acquisition pose, IMU or remote sample.
-                        if tick-switched_at > .5:
-                            raise TurnFailure('no fresh post-switch feedback')
-                        if min(st, rt, ot) <= switched_at or not snapshot or snapshot[1] <= switched_at:
+                        # Recheck the map on the actual first-command tick. A frame
+                        # can expire between the yaw anchor and this control tick.
+                        if ready_sample is None:
+                            ready_sample = (tick, st, sdk_yaw, tuple(state.position), tuple(body), measured)
                             continue
-                        check_sweep(snapshot, tick, stamp_now, body, measured, turn.sweep_angle())
-                        turn.start(tick, st, sdk_yaw, state.position, body, measured)
+                        turn.start(*ready_sample)
                         phase = 'rotating'
                         status_pub.publish(phase)
-                        continue
+                    if stale_lio:
+                        raise TurnFailure('stale LIO or cloud for turn')
                     omega = turn.step(tick, st, sdk_yaw, rate, state.position, body)
                     # SDK yaw is relative. Anchor it at the original world heading.
                     # Also include the arc between the delayed LIO and current estimate.
@@ -1013,7 +1050,10 @@ def main():
                 turns.finish(turn_job, turn, reason, owns_control, released,
                              bool(turn_complete and released and resume), preview and resume)
                 request.update(rotated_rad=turn.rotated, remaining_rad=turn.remaining,
-                               preview_only=preview, control_acquired=owns_control)
+                               preview_only=preview, control_acquired=owns_control,
+                               turn_checks=list(turn_job.checks))
+                if turn_job.checks:
+                    rospy.loginfo('%s', timing_summary(turn_job.checks[-1]))
             if not rospy.is_shutdown():
                 freeze_pub.publish(True)
             if arrival_result and not rospy.is_shutdown():

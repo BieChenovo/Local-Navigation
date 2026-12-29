@@ -7,6 +7,7 @@
 #include <cv_bridge/cv_bridge.h>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <geometry_msgs/PoseStamped.h>
 #include <iostream>
 #include <random>
@@ -189,6 +190,9 @@ public:
   void publishSlidingMapFrame();
 
   ros::Time fusedCloudStamp() const { return fused_cloud_stamp_; }
+  ros::Time fusionFinishedStamp() const { return fusion_finished_stamp_; }
+  // Invoked synchronously once the LiDAR update is committed on the ROS thread.
+  void setCloudFusionCallback(std::function<void()> callback);
   bool hasDepthObservation();
   bool odomValid();
   void getRegion(Eigen::Vector3d& ori, Eigen::Vector3d& size);
@@ -272,7 +276,8 @@ private:
   uniform_real_distribution<double> rand_noise_;
   normal_distribution<double> rand_noise2_;
   default_random_engine eng_;
-  ros::Time pending_cloud_stamp_, fused_cloud_stamp_;
+  ros::Time pending_cloud_stamp_, fused_cloud_stamp_, fusion_finished_stamp_;
+  std::function<void()> cloud_fusion_callback_;
 };
 
 /* ============================== definition of inline function

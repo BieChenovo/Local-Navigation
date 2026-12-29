@@ -22,8 +22,24 @@ if [[ ! -x "$planner" ]] || ! LC_ALL=C grep -aFq '/go2_navigation_executor' "$pl
     echo "Missing or outdated scan_planner_node. Rebuild SCAN-Planner with catkin_make before launching." >&2
     exit 1
 fi
-if ! LC_ALL=C grep -aFq '/scan_navigation/turn_clearance' "$planner" ||
-   ! python3 -c 'import actionlib; from scan_planner.msg import TurnAction, TurnGoal, TurnClearance, GuardedPlan; TurnGoal().enable_motion; p=GuardedPlan(); p.requested_target, p.occupied_goal_adjusted, p.goal_backtrack_m'; then
+# The Python subscriber and the C++ publisher must agree on the timed turn map.
+clearance_message_id() {
+    python3 - <<'PY'
+import actionlib
+from scan_planner.msg import TurnAction, TurnGoal, TurnClearance, GuardedPlan
+
+TurnGoal().enable_motion
+plan = GuardedPlan()
+plan.requested_target, plan.occupied_goal_adjusted, plan.goal_backtrack_m
+msg = TurnClearance()
+msg.fusion_stamp, msg.check_started_stamp, msg.published_stamp
+print(msg._md5sum)
+PY
+}
+if ! clearance_md5=$(clearance_message_id) ||
+   [[ ! "$clearance_md5" =~ ^[0-9a-f]{32}$ ]] ||
+   ! LC_ALL=C grep -aFq '/scan_navigation/turn_clearance' "$planner" ||
+   ! LC_ALL=C grep -aFq "$clearance_md5" "$planner"; then
     echo "Missing or outdated navigation messages or planner. Rebuild the personal SCAN-Planner workspace with catkin_make before launching." >&2
     exit 1
 fi

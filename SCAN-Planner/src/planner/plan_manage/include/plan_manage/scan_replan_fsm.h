@@ -143,6 +143,8 @@ namespace scan_planner
     }
     ~SCANReplanFSM()
     {
+      if (planner_manager_ && planner_manager_->grid_map_)
+        planner_manager_->grid_map_->setCloudFusionCallback(nullptr);
     }
 
     void init(ros::NodeHandle &nh);

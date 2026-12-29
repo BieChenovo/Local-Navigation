@@ -1,10 +1,14 @@
 """Signed relative-turn control and admission. Only the executor calls the SDK."""
 import math
 import threading
+import time
+from collections import deque
 
 TURN = '/scan_navigation/turn'
 CLEARANCE = TURN + '_clearance'
 MAX_MAP_AGE = .35
+PRECHECK_TIMEOUT = 2.
+POST_SWITCH_TIMEOUT = .5
 MAX_STATE_AGE = .15
 TOLERANCE = math.radians(3)
 SETTLE_TIME = .30
@@ -14,6 +18,50 @@ MAX_DRIFT = .10
 
 class TurnFailure(ValueError):
     """End this action, then wait for a fresh request after confirmed release."""
+
+
+class TurnMapPending(TurnFailure):
+    """Only a stationary precheck may wait for the next observation."""
+
+
+def turn_timing(phase, snapshot, receipt_ros, arrivals, now, ros_now, inputs):
+    """Record the exact frame being checked. Never substitute publication time for capture."""
+    recent = [t for t in arrivals if 0 <= now-t <= 2.]
+    span = recent[-1]-recent[0] if recent else 0.
+    row = dict(phase=phase, checked=ros_now, limit_s=MAX_MAP_AGE,
+               odom_stamp=inputs['odometry_stamp'], cloud_stamp=inputs['cloud_stamp'],
+               map_hz=(len(recent)-1)/span if span > 0 else None)
+    if snapshot:
+        msg, receipt = snapshot
+        row.update(fused_cloud_stamp=msg.header.stamp.to_sec(), pose_stamp=msg.pose_stamp.to_sec(),
+                   fusion_finished=msg.fusion_stamp.to_sec(), check_started=msg.check_started_stamp.to_sec(),
+                   published=msg.published_stamp.to_sec(), received=receipt_ros,
+                   receipt_age=now-receipt)
+    return {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in row.items()}
+
+
+def timing_summary(row):
+    """Human-readable action status. Preserve the stable action result reason."""
+    def ms(value, age=False):
+        if value is None:
+            return '—'
+        warning = '（超时）' if age and value > MAX_MAP_AGE else ''
+        return f'{value*1000:.1f}{warning}'
+
+    def elapsed(end, start):
+        if not row.get(end) or not row.get(start):
+            return '—'
+        return ms(row[end] - row[start], age=end == 'checked')
+
+    hz = row['map_hz']
+    rate = '样本不足' if hz is None else f'{hz:.1f} Hz'
+    return (f"转向时延 [{row['phase']}] 数据年龄（ms，上限 {MAX_MAP_AGE*1000:.0f}）"
+            f" LIO 位姿 {elapsed('checked','odom_stamp')}，点云 {elapsed('checked','cloud_stamp')}，"
+            f"图内点云 {elapsed('checked','fused_cloud_stamp')}，图内位姿 {elapsed('checked','pose_stamp')}，"
+            f"收到图后 {ms(row.get('receipt_age'), age=True)}，近 2 s 帧间估计 {rate}。"
+            f"\n分段（ms）采集到融合完成 {elapsed('fusion_finished','fused_cloud_stamp')}，"
+            f"等待检查 {elapsed('check_started','fusion_finished')}，"
+            f"检查到发布 {elapsed('published','check_started')}，传输到回调 {elapsed('received','published')}。")
 
 
 def wrap(angle):
@@ -37,14 +85,18 @@ def world_yaw(q):
 def check_sweep(snapshot, now, ros_now, body, start, angle):
     """Check every world-degree bin on the signed arc, including both endpoints."""
     if snapshot is None:
-        raise TurnFailure('missing SCAN turn map')
+        raise TurnMapPending('missing SCAN turn map')
     msg, receipt = snapshot
     if (msg.header.frame_id != 'world' or len(msg.state) != 360 or
-            not 0 <= now - receipt <= MAX_MAP_AGE):
-        raise TurnFailure('stale or invalid SCAN turn map')
-    for stamp in (msg.header.stamp.to_sec(), msg.pose_stamp.to_sec()):
-        if not stamp > 0 or not -.1 <= ros_now - stamp <= MAX_MAP_AGE:
-            raise TurnFailure('stale map or body pose')
+            not math.isfinite(now-receipt) or now < receipt):
+        raise TurnFailure('invalid SCAN turn map')
+    stamps = (msg.header.stamp.to_sec(), msg.pose_stamp.to_sec())
+    if any(not math.isfinite(ros_now-stamp) or stamp <= 0 or ros_now-stamp < -.1 for stamp in stamps):
+        raise TurnFailure('invalid map or body timestamp')
+    if now-receipt > MAX_MAP_AGE:
+        raise TurnMapPending('stale SCAN turn map receipt')
+    if any(ros_now-stamp > MAX_MAP_AGE for stamp in stamps):
+        raise TurnMapPending('stale map or body pose')
     if not math.dist(body, (msg.center.x, msg.center.y, msg.center.z)) <= .06:
         raise TurnFailure('map centre differs from body position')
     direction = 1 if angle >= 0 else -1
@@ -153,7 +205,9 @@ class TurnServer:
             validate_angle(goal.angle_rad)
             if goal.enable_motion != self.motion:
                 raise TurnFailure('motion mode mismatch')
-            if not identity.id or not 0 <= self.ros.Time.now().to_sec() - stamp <= 2.:
+            received = time.monotonic()
+            age = self.ros.Time.now().to_sec() - stamp
+            if not identity.id or not 0 <= age <= PRECHECK_TIMEOUT:
                 raise TurnFailure('expired or invalid turn request')
             with self.lock:
                 if stamp <= self.last_stamp:
@@ -163,7 +217,7 @@ class TurnServer:
                         'goal' in self.data or 'turn' in self.data):
                     raise TurnFailure('executor busy')
                 # Do not call actionlib while holding the executor cache lock.
-                job = TurnJob(handle, identity.id, stamp, goal.angle_rad)
+                job = TurnJob(handle, identity.id, stamp, goal.angle_rad, received + PRECHECK_TIMEOUT - age)
                 self.data['turn'] = job
                 self.data['turn_idle'] = False
         except TurnFailure as exc:
@@ -184,16 +238,21 @@ class TurnServer:
                              control_acquired=acquired, release_confirmed=bool(released),
                              rotated_rad=controller.rotated, final_error_rad=controller.remaining,
                              reason=reason)
+        text = reason
+        if job.checks:
+            text += '\n' + timing_summary(job.checks[-1])
         if success or preview:
-            job.handle.set_succeeded(result, reason)
+            job.handle.set_succeeded(result, text)
         elif job.cancel.is_set() and (not acquired or released):
-            job.handle.set_canceled(result, reason)
+            job.handle.set_canceled(result, text)
         else:
-            job.handle.set_aborted(result, reason)
+            job.handle.set_aborted(result, text)
 
 
 class TurnJob:
-    def __init__(self, handle, identity, stamp, angle):
+    def __init__(self, handle, identity, stamp, angle, deadline):
         self.handle, self.id, self.stamp, self.angle = handle, identity, stamp, angle
+        self.deadline = deadline
+        self.checks = deque(maxlen=1024)
         self.ready = False
         self.cancel = threading.Event()

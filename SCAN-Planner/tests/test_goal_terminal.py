@@ -83,6 +83,7 @@ class GoalTerminalTest(unittest.TestCase):
         result = NS(success=False,preview_only=False,control_acquired=True,release_confirmed=True,
                     rotated_rad=.1,final_error_rad=.4,reason='turn blocked: collision at world yaw 45 deg')
         action.get_result.return_value = result
+        action.get_goal_status_text.return_value = result.reason + '\n转向时延 [rotating] 图内位姿 120.0'
 
         def send(request, done_cb, feedback_cb):
             self.assertTrue(request.enable_motion)
@@ -99,6 +100,7 @@ class GoalTerminalTest(unittest.TestCase):
         self.assertIn('预计机身与障碍物重叠', self.output.getvalue())
         self.assertIn('world 航向 45°', self.output.getvalue())
         self.assertIn('恢复遥控',self.output.getvalue())
+        self.assertIn('图内位姿 120.0',self.output.getvalue())
         self.client.pubs[goal.GOAL].publish.assert_not_called()
         self.client.submit([(1,0,-.4)])
         self.client.pubs[goal.GOAL].publish.assert_called_once()
