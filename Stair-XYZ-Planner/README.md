@@ -11,7 +11,9 @@ source stairs-benchmark/env.sh /data/go2-runtime
 python Stair-XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-v1
 ```
 
-默认用种子 42 在 S02 宽直梯、L02 直角平台、U02 折返平台、O02 中线行李各跑上下行。两种方法总计 16 个请求。每条能进入仿真的轨迹会启动一个独立的 Isaac Lab 进程。目录须为新路径。仅看转角可加 `--scenes L02 U02`，只跑一组可加 `--planner xyz --direction up`。
+默认按[场景清单](../stairs-benchmark/urban/assets/catalog.json)顺序处理所有场景，种子为 42。Urban Stairs v1 共 32 个场景，每个场景有上下行两个方向、两个规划器，共 128 个规划请求。每个方向使用该方向的第一个候选起点，终点取反方向的第一个候选点。P03、R01、R04 的其他候选点不计入本轮。
+
+每条能进入仿真的轨迹会启动一个独立的 Isaac Lab 进程。目录须为新路径。只看转角可加 `--scenes L02 U02`，只跑某一座的上行可加 `--scenes L02 --planner xyz --direction up`。
 
 首次安装使用 Linux x86_64、Python 3.12、Git LFS 和支持 CUDA 12.8 的 NVIDIA 环境。仅在尚无运行环境时执行 `bash stairs-benchmark/install.sh /data/go2-runtime`，安装目录需为空且尚未创建。该脚本固定 go2_rl_lab、Newton 和 mixed 82.5k 权重。它不安装系统编译工具和 Eigen。
 
@@ -43,4 +45,4 @@ planning 为 ok 表示有可用于仿真的候选。缺少可达支撑、侧向�
 4. 两组均在求解后按导数控制点统一放慢过快的样条段，水平速度上界 0.48 m/s，三维加速度上界 0.75 m/s²。XYZ 联合优化在求解时保持节点时间不变。两组时间长度可以不同。仿真以 50 Hz 经过同一个 [trackStep](../SCAN-Planner/src/planner/plan_manage/include/plan_manage/closed_loop_tracking.h)，跨 SCAN 子段持续前视，保持同一航向锁存状态。Z 不直接作为速度命令。
 5. 当前假设平滑地形上方 40 ± 8 cm、最大坡度 30°、前后包络中心竖向净空 16 cm。优化时对平滑包络额外预留 2.6 cm，侧向目标余量 5 cm。密集采样按未平滑的栅格复查。参数是实验假设，几何检查不保证落足、稳定性或承载能力。
 
-可选场景见 `python Stair-XYZ-Planner/compare.py --help`。L01、L03、U01、U03 等陡梯可能超出上述假设，I01 有超门限级差，O01 可能无足够宽的通道。多层重叠的螺旋梯需要另建分层地图。当前版本不支持把 C02 投影到单层后评测。
+可选场景见 `python Stair-XYZ-Planner/compare.py --help`。L01、L03、U01、U03 等陡梯可能超出上述假设，I01 有超门限级差，O01 可能无足够宽的通道。重叠梯段超出当前单层高度图的表达能力。C02 也会进入评测，当前地图会将上下平台判为不连通。两个规划器共用该地图与引导线，因此两组都会记录 `disconnected_support` 并继续下一场景。这类记录表示公共地形处理失败，不能直接归因于样条优化器。

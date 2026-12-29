@@ -1,5 +1,6 @@
 """CPU tests. The kinematic integration checks wiring, not the gait policy."""
 
+import json
 from pathlib import Path
 import math
 import tempfile
@@ -8,10 +9,10 @@ import unittest
 import numpy as np
 from scipy.interpolate import BSpline
 
-from compare import Tracker, prepare, write_summary, comparison
+from compare import Tracker, prepare, write_summary, comparison, main, parse_args
 from baseline import compile_scan
 from planner import initial, objective
-from terrain import Terrain, Rejected, asset
+from terrain import ASSETS, Terrain, Rejected, asset
 from urban_tracking import load_urban, spawn, outside, score_urban
 
 
@@ -37,8 +38,34 @@ class TestPlanner(unittest.TestCase):
             Terrain("I01")
         with self.assertRaisesRegex(Rejected, "corridor"):
             Terrain("O01").guide()
-        with self.assertRaises(ValueError):
-            asset("C02")
+        with self.assertRaisesRegex(ValueError, "unknown scene"):
+            asset("absent-scene")
+
+    def test_catalog_defaults_and_subset(self):
+        expected = [r["id"] for r in json.loads((ASSETS / "catalog.json").read_text())]
+        args, _ = parse_args(["--out", "unused"])
+        self.assertEqual(args.scenes, expected)
+        for name in expected:
+            with self.subTest(scene=name):
+                self.assertEqual(asset(name)[0]["id"], name)
+        args, _ = parse_args(["--out", "unused", "--scenes", "R05", "P01", "R05"])
+        self.assertEqual(args.scenes, ["R05", "P01"])
+
+    def test_rejected_scene_keeps_next_request(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "results"
+            main([
+                "--prepare-only", "--planner", "xyz", "--direction", "up",
+                "--scenes", "C02", "P01", "--out", str(root),
+            ])
+            rejected = json.loads((root / "C02/up/xyz/result.json").read_text())
+            self.assertEqual(rejected["planning"], "rejected")
+            self.assertEqual(rejected["flags"], "disconnected_support")
+            summary = json.loads((root / "comparison.json").read_text())["totals"]["xyz"]
+            self.assertEqual(summary["requested"], 2)
+            self.assertEqual(summary["planned"], 1)
+            self.assertEqual(summary["simulated"], 0)
+            self.assertEqual(summary["errors"], 0)
 
     def test_joint_gradient(self):
         t = Terrain("O02")

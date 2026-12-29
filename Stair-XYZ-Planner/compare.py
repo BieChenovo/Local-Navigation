@@ -143,7 +143,7 @@ def trial(folder, scene, way, method, seed, binary, lab, inputs):
     )
     folder.mkdir(parents=True)
     try:
-        if isinstance(inputs, Rejected):
+        if isinstance(inputs, Exception):
             raise inputs
         terrain, guide = inputs
         t0 = time.perf_counter()
@@ -251,10 +251,14 @@ def revision():
         return None
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--scenes", nargs="+", choices=SCENES, default=["S02", "L02", "U02", "O02"]
+        "--scenes",
+        nargs="+",
+        choices=SCENES,
+        default=SCENES,
+        help="scene IDs to run (default: every scene in urban/assets/catalog.json)",
     )
     parser.add_argument("--direction", choices=["up", "down", "both"], default="both")
     parser.add_argument("--planner", choices=["xyz", "scan", "both"], default="both")
@@ -265,7 +269,13 @@ def main():
         "--simulate", action="store_true", help="run Isaac Lab on the GPU"
     )
     mode.add_argument("--prepare-only", action="store_true", help="no physics, default")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.scenes = list(dict.fromkeys(args.scenes))
+    return args, parser
+
+
+def main(argv=None):
+    args, parser = parse_args(argv)
     methods = ["scan", "xyz"] if args.planner == "both" else [args.planner]
     directions = ["up", "down"] if args.direction == "both" else [args.direction]
     lab = None
@@ -295,11 +305,12 @@ def main():
         binary = Path(temp) / "scan"
         if "scan" in methods:
             compile_scan(binary)
-        for scene in dict.fromkeys(args.scenes):
+        for scene in args.scenes:
             try:
                 terrain = Terrain(scene)
                 guide = terrain.guide()
-            except Rejected as e:
+            except (Rejected, OSError, ValueError) as e:
+                # Record shared map failures for both methods, then try the next scene.
                 terrain = None
                 failure = e
             for direction in directions:

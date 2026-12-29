@@ -10,25 +10,6 @@ import numpy as np
 from scipy import ndimage as nd
 
 ASSETS = Path(__file__).resolve().parents[1] / "stairs-benchmark/urban/assets"
-SCENES = (
-    "S01",
-    "S02",
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "U01",
-    "U02",
-    "U03",
-    "U04",
-    "O01",
-    "O02",
-    "O03",
-    "O04",
-    "I01",
-    "I02",
-    "I03",
-)
 CELL = 0.025
 STEP = 0.20
 RADIUS = 0.25
@@ -44,12 +25,30 @@ class Rejected(Exception):
     """A plan or geometric check failed. Distinct from a runtime error."""
 
 
+def load_catalog(assets=ASSETS):
+    """Index all catalog entries in file order. IDs also name output folders."""
+    entries = {}
+    for row in json.loads((assets / "catalog.json").read_text()):
+        scene = row["id"]
+        if not scene or scene in (".", "..") or Path(scene).name != scene:
+            raise ValueError(f"invalid scene ID {scene!r}")
+        if scene in entries:
+            raise ValueError(f"duplicate scene ID {scene!r}")
+        entries[scene] = row
+    if not entries:
+        raise ValueError("empty Urban Stairs catalog")
+    return entries
+
+
+_CATALOG = load_catalog()
+SCENES = tuple(_CATALOG)
+
+
 def asset(scene, assets=ASSETS):
-    if scene not in SCENES:
-        raise ValueError(f"unsupported single-layer scene {scene}")
-    row = next(
-        c for c in json.loads((assets / "catalog.json").read_text()) if c["id"] == scene
-    )
+    entries = _CATALOG if assets == ASSETS else load_catalog(assets)
+    if scene not in entries:
+        raise ValueError(f"unknown scene {scene!r}")
+    row = entries[scene]
     path = assets / row["obj"]
     if hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
         raise ValueError("OBJ checksum mismatch")

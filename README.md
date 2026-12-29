@@ -13,7 +13,7 @@
 
 ### 楼梯 XYZ 联合优化与 SCAN 对照
 
-默认测试 S02、L02、U02、O02 双方向。已配置 Isaac Lab 时从仓库根目录运行，安装位置按本机修改。结果写入新目录。
+默认对 Urban Stairs 清单中的所有场景进行上下行对照。可加 `--scenes L02 U02` 只选两座楼梯。已配置 Isaac Lab 时从仓库根目录运行，安装位置按本机修改。结果写入新目录。
 
 ```bash
 source stairs-benchmark/env.sh /data/go2-runtime
