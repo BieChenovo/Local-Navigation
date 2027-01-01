@@ -12,6 +12,7 @@ import rerun as rr
 import rerun.blueprint as bp
 from scipy.spatial.transform import Rotation
 from playback import Poses
+from score import replay_summary
 
 FEET = ("FL", "FR", "RL", "RR")
 COLORS = [[60, 212, 193], [249, 178, 66], [200, 141, 255], [87, 159, 253]]
@@ -165,7 +166,7 @@ def replay():
         stream = Viewer(d, m["stairs"], m["joints"], a.rrd)
         for i, t in enumerate(data["time"]):
             stream.frame(t, {k: v[i] for k, v in states.items()})
-        stream.close(m)
+        stream.close(replay_summary(m, states["forces"]))
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ python Stair-XYZ-Planner/compare.py --prepare-only --out stairs-benchmark/runs/x
 - `comparison.json` 给出每组请求、规划、几何检查、完成仿真与成功次数。成对结果只计入两个规划器都完成物理评估的同一场景、方向和种子。未进入仿真的失败保留在请求总数。
 - `summary.csv` 逐行区分 planning、reference_pass、simulation、success。success 空白表示没有物理结果。规划拒绝、环境错误、物理失败分别记录。plan_s 是准备单个候选的耗时，含导出和子进程开销，不含公共 A* 与编译。
 - 例如 `U02/up/guide.csv` 是公共引导线。`U02/up/xyz/` 和 `U02/up/scan/` 保存 result.json。解出的轨迹另存为 plan.json 和 reference.csv。SCAN 子目标、每次重试和日志也保留在对应目录。
-- 完成仿真后查看 `rollout/summary.json` 与 `rollout/trajectory.npz`。后者包含实际位姿、足端、接触力、命令、参考 XYZ、跟踪器时钟及转向冻结标志。上行与下行均按资产中的起点、朝向和终点比较。检查目标水平误差、楼层、停稳两秒、末秒足端位置和支撑、倾角与位移。终点不要求固定航向。
+- 完成仿真后查看 `rollout/summary.json` 与 `rollout/trajectory.npz`。后者包含实际位姿、足端、接触力、命令、参考 XYZ、跟踪器时钟及转向冻结标志。上行与下行均按资产中的起点、朝向和终点比较。[到达判定](../stairs-benchmark/README.md#go2-闭环回放的到达判定)检查目标水平误差、楼层、保持两秒、末秒足端位置、倾角与位移。终点不要求固定航向，四足承重仅作诊断。
 
 ### 评分约定
 

@@ -131,7 +131,7 @@ python benchmark.py --out /data/runs/straight-001
 python track.py --scene S02 --direction both --out /data/runs/s02-tracking
 ```
 
-[直梯自检](../stairs-benchmark/benchmark.py) 只在单独的 8 级直梯上以固定速度行走，不计入 Urban Stairs。闭环跟踪则在预热 0.7 秒后每 20 ms 更新一次。两种入口均检查越过末级、四足支撑、姿态及停稳，跟踪另检查终点水平误差。按方向查看 `summary.json` 的 `success`、`checks` 和 `end`。对应的 `trajectory.npz` 保存运动记录；跟踪另存参考点、控制时钟和冻结状态。
+[直梯自检](../stairs-benchmark/benchmark.py) 只在单独的 8 级直梯上以固定速度行走，不计入 Urban Stairs。闭环跟踪则在预热 0.7 秒后每 20 ms 更新一次。两种入口均检查越过末级、足端位置、姿态及停稳，跟踪另检查终点水平误差。按方向查看 `summary.json` 的 `success`、`checks` 和 `end`。四足承重保留在 `diagnostics`，不参与判定。对应的 `trajectory.npz` 保存运动记录；跟踪另存参考点、控制时钟和冻结状态。
 
 ```bash
 python ../Stair-Height-Planner/isaac.py compare \

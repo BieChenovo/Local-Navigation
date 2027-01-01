@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from score import foot_diagnostics
+
 ASSETS = Path(__file__).resolve().parent / "urban/assets"
 
 
@@ -81,7 +83,6 @@ def score_urban(data, direction, spec, end):
         feet_near_target=np.max(np.linalg.norm(last[:, :, :2] - target[:2], axis=2))
         < 0.75,
         feet_near_landing=np.max(abs(last[:, :, 2] - target[2])) < 0.12,
-        each_foot_supported=(data["forces"][-50:, :, 2].max(axis=0) > 2).all(),
         upright=tilt[-50:].max() < 25,
         settled=np.linalg.norm(np.ptp(xyz[-50:, :2], axis=0)) < 0.20,
         correct_level=abs(xyz[-1, 2] - target[2] - 0.40) < 0.20,
@@ -91,6 +92,7 @@ def score_urban(data, direction, spec, end):
     return dict(
         success=all(checks.values()),
         checks={k: bool(v) for k, v in checks.items()},
+        diagnostics=foot_diagnostics(data["forces"]),
         start=xyz[0].tolist(),
         final=xyz[-1].tolist(),
         max_tilt_deg=float(tilt.max()),

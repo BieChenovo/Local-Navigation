@@ -8,7 +8,7 @@ import sys
 import os
 import math
 from scene import Flight
-from score import score
+from score import check_goal_xy, score
 from isaaclab.app import add_launcher_args, launch_simulation
 
 sys.path.insert(0, str(Path(os.environ["GO2_LAB"]) / "scripts/rsl_rl"))
@@ -290,13 +290,10 @@ def drive(env):
         if urban:
             summary["planner"] = plan["planner"]
         # Both protocols require settling at the requested horizontal endpoint.
-        err = float(
-            np.linalg.norm(data["xyz"][-1, :2] - np.asarray(plan["end_surface"][:2]))
+        check_goal_xy(
+            summary, data["xyz"][-1], plan["end_surface"], tracker.params["finish_dist"]
         )
-        summary["checks"]["goal_xy"] = err < tracker.params["finish_dist"]
-        summary["success"] = all(summary["checks"].values())
         summary.update(
-            xy_error_m=err,
             frozen_ticks=int(data["frozen"].sum()),
             tracker=tracker.params,
             plan_sha256=hashlib.sha256(args.height_plan.read_bytes()).hexdigest(),
