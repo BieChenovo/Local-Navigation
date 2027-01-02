@@ -117,7 +117,7 @@ def simulate(folder, way, seed, lab):
         str(BENCH / "simulate.py"),
         "--viz",
         "none",
-        "--height-plan",
+        "--navigation-plan",
         str(folder / "plan.json"),
         "--direction",
         way,

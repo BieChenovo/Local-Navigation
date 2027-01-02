@@ -5,33 +5,28 @@
 | 目录 | 用途 |
 | --- | --- |
 | [SCAN-Planner](SCAN-Planner/) | 规划、轨迹跟踪、导航保护、启动脚本与测试 |
-| [Stair-XYZ-Planner](Stair-XYZ-Planner/) | XYZ 联合优化与共享地形引导的 SCAN 对照，支持 L 型、U 型楼梯和 Isaac Lab 仿真 |
-| [Stair-Height-Planner](Stair-Height-Planner/) | 独立的楼梯高度规划实验，固定 XY 和时间，优化 Z，支持 Isaac Lab 参考轨迹导出与位姿对比 |
+| [XYZ-Planner](XYZ-Planner/) | 三维局部轨迹规划，支持 XYZ 联合优化与连续滚动重规划 |
 | [elevator_lio_ws](elevator_lio_ws/) | Elevator-LIO 工作区，ROS 包为 `lio` |
 | [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
 | [stairs-benchmark](stairs-benchmark/) | Urban Stairs v1：8 类、32 个楼梯场景，含图鉴、候选起点与资产校验 |
 
-### 楼梯 XYZ 联合优化与 SCAN 对照
+### XYZ-Planner 仿真与 SCAN 对照
 
-默认对 Urban Stairs 清单中的所有场景进行上下行对照。可加 `--scenes L02 U02` 只选两座楼梯。已配置 Isaac Lab 时从仓库根目录运行，安装位置按本机修改。结果写入新目录。
+XYZ-Planner 在已知地形上联合优化三维 B 样条。当前仿真采用 [Urban Stairs](stairs-benchmark/) 的完整场景和真值位姿，支持直梯、转角、坡道及固定障碍等测试。真机导航仍使用 SCAN。
+
+已配置 Isaac Lab 时，从仓库根目录运行。先加载环境，再按需选择滚动规划或整程对照。将 `/data/go2-runtime` 替换为本机安装位置，输出目录需为新路径。
 
 ```bash
 source stairs-benchmark/env.sh /data/go2-runtime
-python Stair-XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-v1
+
+# 连续滚动 XYZ
+python XYZ-Planner/compare.py --planner xyz-rolling --simulate --out stairs-benchmark/runs/xyz-rolling
+
+# 整程 XYZ 和分段 SCAN
+python XYZ-Planner/compare.py --planner both --simulate --out stairs-benchmark/runs/xyz-scan
 ```
 
-无 GPU 时使用 `--prepare-only`。命令、配对评分、几何假设与 SCAN 基线定义见[实验说明](Stair-XYZ-Planner/README.md)。
-
-### 固定 XY 的楼梯高度实验
-
-原有 SCAN 的 ROS 启动和控制入口保持不变。Stair-Height-Planner 在仿真真值下计算机身高度参考，使用 Python 3.9+、C++14 和 Eigen 3。在仓库根目录可直接导出 S02 的上下行轨迹。
-
-```bash
-cd Stair-Height-Planner
-python3 -B isaac.py export --scene S02 --direction both --out runtime/s02
-```
-
-输出包含各方向的 `plan.json` 与 `reference.csv`。支持的直梯、坐标约定、仿真位姿导入与离线对照见[新规划器说明](Stair-Height-Planner/README.md)。导出参考轨迹不会启动物理仿真。要在 Isaac Lab 中运行 SCAN 闭环跟踪，使用 [闭环跟踪指南](Stair-Height-Planner/README.md#闭环仿真)。ROS 与仿真共用同一个 C++ 跟踪函数。
+默认运行全部 32 个场景的上下行，加 `--scenes L02 U02` 可选择子集。无 GPU 时将 `--simulate` 换成 `--prepare-only`，滚动模式只生成首窗。详见[实验说明](XYZ-Planner/README.md)。
 
 ### 获取代码与离线检查
 

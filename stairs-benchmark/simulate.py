@@ -1,4 +1,4 @@
-"""Single isolated Newton rollout. Run via benchmark.py or track.py."""
+"""Single isolated Newton rollout. Run via benchmark.py or XYZ-Planner/compare.py."""
 
 import argparse
 from pathlib import Path
@@ -18,7 +18,7 @@ parser = argparse.ArgumentParser()
 parser.set_defaults(video=False)
 source = parser.add_mutually_exclusive_group(required=True)
 source.add_argument("--scene", type=Path)
-source.add_argument("--height-plan", type=Path)
+source.add_argument("--navigation-plan", type=Path)
 parser.add_argument("--seed", type=int, required=True)
 parser.add_argument("--live", action="store_true")
 parser.add_argument("--direction", choices=["up", "down"], required=True)
@@ -26,7 +26,7 @@ parser.add_argument("--out", type=Path, required=True)
 parser.add_argument("--speed", type=float, default=0.80)
 add_launcher_args(parser)
 args = parser.parse_args()
-if args.height_plan and args.live:
+if args.navigation_plan and args.live:
     parser.error(
         "the procedural straight-flight viewer does not represent Urban meshes"
     )
@@ -45,31 +45,27 @@ from scipy.spatial.transform import Rotation
 
 plan = None
 tracker = None
-urban = False
+urban = args.navigation_plan is not None
 rolling = False
-if args.height_plan:
+if urban:
     from scan_tracking import (
         ReplanFailed,
         make_tracker,
         encode_command,
-        load_flight,
         SCALES,
     )
 
-    plan = json.loads(args.height_plan.read_text())
+    plan = json.loads(args.navigation_plan.read_text())
     if plan["direction"] != args.direction:
         raise ValueError("direction does not match the reference")
+    if plan.get("protocol") != "urban-v1":
+        raise ValueError("expected a navigation plan for Urban Stairs")
     tracker = make_tracker(plan)
     rolling = plan.get("planner") == "xyz-rolling"
     budget = plan["rolling"]["budget_s"] if rolling else plan["duration"]
-    urban = plan.get("protocol") == "urban-v1"
-    if urban:
-        from urban_tracking import load_urban, outside, score_urban, spawn
+    from urban_tracking import load_urban, outside, score_urban, spawn
 
-        asset_mesh, spec, A, W = load_urban(plan)
-    else:
-        asset_mesh, spec, A, W = load_flight(plan)
-        half = spec["last_edge"]
+    asset_mesh, spec, A, W = load_urban(plan)
 else:
     flight = Flight.load(args.scene)
     spec = flight.describe()
@@ -299,15 +295,12 @@ def drive(env):
         joints=list(robot.joint_names),
         policy_sha256=sha,
         stairs=spec,
-        protocol="urban-v1"
-        if urban
-        else ("straight-scan-height" if plan else "straight-smoke"),
+        protocol="urban-v1" if urban else "straight-smoke",
         controller="mixed-82500",
         mesh_sha256=hashlib.sha256((out / "stairs.obj").read_bytes()).hexdigest(),
     )
     if tracker:
-        if urban:
-            summary["planner"] = plan["planner"]
+        summary["planner"] = plan["planner"]
         if rolling:
             log = tracker.report()
             (out / "rolling.json").write_text(
@@ -319,14 +312,13 @@ def drive(env):
                 budget_s=min(budget, log["reference_s"]) + 12.0,
                 **{k: v for k, v in log.items() if k != "windows"},
             )
-        # Both protocols require settling at the requested horizontal endpoint.
         check_goal_xy(
             summary, data["xyz"][-1], plan["end_surface"], tracker.params["finish_dist"]
         )
         summary.update(
             frozen_ticks=int(data["frozen"].sum()),
             tracker=tracker.params,
-            plan_sha256=hashlib.sha256(args.height_plan.read_bytes()).hexdigest(),
+            plan_sha256=hashlib.sha256(args.navigation_plan.read_bytes()).hexdigest(),
         )
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print("RESULT", json.dumps(summary), flush=True)

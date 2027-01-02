@@ -1,41 +1,61 @@
 """CPU-only regression and command sensitivity checks. No Isaac runtime necessary."""
 
 import copy
+import json
 import math
-import sys
 import unittest
 
-from scan_tracking import PLANNER, HERE, Tracker, encode_command, load_flight
+import numpy as np
+from scipy.interpolate import BSpline
 
-sys.path.insert(0, str(PLANNER))
-# ruff: noqa: E402
-from isaac import scene_profile, export_plan, reference
-from run import build
+from scan_tracking import Tracker, encode_command
+from urban_tracking import ASSETS, load_urban, outside, spawn
+
+
+def straight_reference(sign):
+    """Analytic XY motion with a curved Z profile for tracker tests only."""
+    # Exterior knots on each side give exactly 6 s at 0.8 m/s.
+    dt = 0.25
+    knots = np.arange(-3, 28, dtype=float) * dt
+    x = sign * np.arange(-13, 14, dtype=float) * dt * 0.8
+    z = 0.4 + 0.3 * np.cos(x)
+    return dict(
+        degree=3,
+        knots=knots.tolist(),
+        poles=np.column_stack((x, x * 0, z)).tolist(),
+        duration=float(knots[-4]),
+        yaw_deg=0 if sign > 0 else 180,
+        end_surface=[2.4 * sign, 0.0, 0.0],
+        solve=dict(status="ok"),
+    )
+
+
+def reference(plan):
+    return BSpline(plan["knots"], plan["poles"], plan["degree"])
 
 
 class TrackingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build()
-        g, m = scene_profile("S02", HERE)
-        cls.up = export_plan("S02", "up", g, m)
-        cls.down = export_plan("S02", "down", g, m)
+        cls.up = straight_reference(1)
+        cls.down = straight_reference(-1)
 
     def test_z_only_vs_lateral_change(self):
         # Replay identical synthetic poses with a small lateral/yaw disturbance.
         # This is a controlled perturbation, not a coupled XYZ optimizer.
         a = copy.deepcopy(self.up)
-        for pole, h in zip(a["poles"], a["linear_z"]):
-            pole[2] = h
+        for pole in a["poles"]:
+            pole[2] = 0.4
         b = copy.deepcopy(self.up)
         for pole in b["poles"]:
-            pole[1] = 0.2 * math.sin(math.pi * (pole[0] + 3.92) / 7.84) ** 2
+            pole[1] = 0.2 * math.sin(math.pi * (pole[0] + 2.4) / 4.8) ** 2
         original, linear, lateral = map(Tracker, (self.up, a, b))
         dz, delta_y, delta_yaw = 0.0, 0.0, 0.0
         ticks = math.ceil(self.up["duration"] / 0.02)
+        curve = reference(self.up)
         for i in range(ticks):
-            ref = reference(self.up, i * 0.02)
-            pose = (ref["x"], 0.025 * math.sin(i * 0.03), ref["z"] + 0.03)
+            ref = curve(i * 0.02)
+            pose = (ref[0], 0.025 * math.sin(i * 0.03), ref[2] + 0.03)
             yaw = 0.04 * math.sin(i * 0.01)
             one, two, three = [
                 t.step(pose, yaw, 0.02) for t in (original, linear, lateral)
@@ -48,7 +68,7 @@ class TrackingTests(unittest.TestCase):
             delta_y = max(delta_y, abs(one.command[1] - three.command[1]))
             delta_yaw = max(delta_yaw, abs(one.command[2] - three.command[2]))
         print(
-            f"S02 {ticks} steps | max dz {dz:.6f} m | Z only: identical commands | "
+            f"Synthetic {ticks} steps | max dz {dz:.6f} m | Z only: identical commands | "
             f"20cm y perturbation: max dvy {delta_y:.6f} m/s, domega {delta_yaw:.6f} rad/s"
         )
         self.assertGreater(dz, 0.2)
@@ -63,16 +83,16 @@ class TrackingTests(unittest.TestCase):
         outputs = []
         for plan in (self.up, slower):
             t = Tracker(plan)
+            curve = reference(plan)
             for i in range(round(plan["duration"] / 0.02 / 2)):
-                p = reference(plan, (i + 1) * 0.02)
-                cmd = t.step((p["x"], 0, p["z"]), 0.0, 0.02)
+                cmd = t.step(curve((i + 1) * 0.02), 0.0, 0.02)
             outputs.append(cmd.command[0])
-        self.assertAlmostEqual(outputs[0], 0.48)
-        self.assertAlmostEqual(outputs[1], 0.384)
+        self.assertAlmostEqual(outputs[0], 0.8)
+        self.assertAlmostEqual(outputs[1], 0.64)
 
     def test_turn_latch(self):
         tracker = Tracker(self.up)
-        pos = self.up["poles"][0]
+        pos = reference(self.up)(0)
         for yaw in (0.9, 0.30):
             out = tracker.step(pos, yaw, 0.02)
             self.assertEqual(out.command[:2], (0.0, 0.0))
@@ -84,8 +104,8 @@ class TrackingTests(unittest.TestCase):
 
     def test_feedback_and_limits(self):
         a, b = Tracker(self.up), Tracker(self.up)
-        u = a.step((-3.92, 0.0, 0.4), 0.0, 0.02)
-        v = b.step((-4.02, 0.1, 0.8), 0.0, 0.02)
+        u = a.step((-2.4, 0.0, 0.4), 0.0, 0.02)
+        v = b.step((-2.5, 0.1, 0.8), 0.0, 0.02)
         self.assertAlmostEqual(v.command[0] - u.command[0], 0.08)
         self.assertAlmostEqual(v.command[1] - u.command[1], -0.08)
         self.assertAlmostEqual(
@@ -98,11 +118,11 @@ class TrackingTests(unittest.TestCase):
 
     def test_rollout_planar_kinematics(self):
         for plan in (self.up, self.down):
-            xyz = list(plan["poles"][0])
+            xyz = reference(plan)(0)
             xyz[1] = 0.1
             yaw = math.radians(plan["yaw_deg"])
             t = Tracker(plan)
-            for _ in range(1200):
+            for _ in range(400):
                 result = t.step(xyz, yaw, 0.02)
                 vx, vy, w = result.command
                 xyz[0] += 0.02 * (vx * math.cos(yaw) - vy * math.sin(yaw))
@@ -124,14 +144,28 @@ class TrackingTests(unittest.TestCase):
             import trimesh  # noqa: F401
         except ImportError:
             self.skipTest("trimesh unavailable")
-        for scene in ("S02", "I02", "I03", "straight_stairs_001"):
-            g, m = scene_profile(scene, HERE)
-            plan = export_plan(scene, "up", g, m)
-            mesh, spec, a, w = load_flight(plan)
-            self.assertGreater(a, abs(plan["start_surface"][0]))
-            self.assertAlmostEqual(spec["height"], plan["end_surface"][2])
-            self.assertTrue(mesh.is_volume)
-            self.assertGreaterEqual(w + 1.0e-6, spec["width"])
+        catalog = json.loads((ASSETS / "catalog.json").read_text())
+        for name in ("S02", "I02", "U02"):
+            row = next(r for r in catalog if r["id"] == name)
+            for way, other in (("up", "down"), ("down", "up")):
+                start = row[way][0]
+                plan = dict(
+                    scene=name,
+                    direction=way,
+                    obj=row["obj"],
+                    obj_sha256=row["sha256"],
+                    frame="asset_local_z_up_m",
+                    start_surface=start["surface_xyz"],
+                    end_surface=row[other][0]["surface_xyz"],
+                    yaw_deg=start["yaw_deg"],
+                )
+                mesh, spec, a, w = load_urban(plan)
+                self.assertGreaterEqual(a, np.abs(mesh.bounds[:, 0]).max())
+                self.assertGreaterEqual(w / 2, np.abs(mesh.bounds[:, 1]).max())
+                origin = spawn(spec)
+                point = np.array([origin["x"], origin["y"], origin["z"]])
+                self.assertFalse(outside(point, spec))
+                np.testing.assert_allclose(point, start["surface_xyz"])
 
 
 if __name__ == "__main__":

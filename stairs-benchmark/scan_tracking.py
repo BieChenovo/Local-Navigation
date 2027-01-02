@@ -13,7 +13,6 @@ import weakref
 from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
-PLANNER = HERE.parent / "Stair-Height-Planner"
 SCAN = HERE.parent / "SCAN-Planner"
 MANAGE = SCAN / "src/planner/plan_manage"
 ORDER = (
@@ -77,8 +76,6 @@ def library():
                 str(eigen),
                 "-I",
                 str(MANAGE / "include"),
-                "-I",
-                str(PLANNER),
                 str(HERE / "scan_tracker.cpp"),
                 "-o",
                 str(lib),
@@ -166,7 +163,7 @@ class ReplanFailed(Exception):
 
 def make_tracker(plan):
     if plan.get("planner") == "xyz-rolling":
-        directory = str(HERE.parent / "Stair-XYZ-Planner")
+        directory = str(HERE.parent / "XYZ-Planner")
         if directory not in sys.path:
             sys.path.insert(0, directory)
         from rolling import RollingTracker
@@ -178,42 +175,3 @@ def make_tracker(plan):
 def encode_command(frame, command):
     for i, (value, scale) in enumerate(zip(command, SCALES)):
         frame[0, 6 + i] = float(value) * scale
-
-
-def load_flight(plan):
-    """Use the original triangle mesh and asset coordinates, including irregular steps."""
-    import trimesh
-
-    sys.path.insert(0, str(PLANNER))
-    from isaac import scene_profile
-
-    g, meta = scene_profile(plan["scene"], HERE)
-    way = plan["direction"]
-    if (
-        plan["frame"] != "asset_local_z_up_m"
-        or meta["sha256"] != plan["obj_sha256"]
-        or meta[way][0]["surface_xyz"] != plan["start_surface"]
-        or meta["up" if way == "down" else "down"][0]["surface_xyz"]
-        != plan["end_surface"]
-    ):
-        raise ValueError("trajectory and asset do not match")
-    assets = HERE / "urban/assets" if "usd" in meta else HERE / "assets"
-    mesh = trimesh.load_mesh(assets / meta["obj"], process=False)
-    lo, hi = mesh.bounds
-    # TerrainGenerator translates a tile by half its configured size.
-    # A symmetric bounding box leaves the asset origin invariant.
-    a = max(abs(float(lo[0])), abs(float(hi[0])))
-    w = 2 * max(abs(float(lo[1])), abs(float(hi[1])))
-    edge = g["steps"][-1][0] + g["x_origin"]
-    spec = dict(
-        id=plan["scene"],
-        width=meta["width"],
-        height=g["steps"][-1][1],
-        first_edge=g["steps"][0][0] + g["x_origin"],
-        last_edge=edge,
-        rises=len(g["steps"]),
-        obj_sha256=meta["sha256"],
-    )
-    if abs(spec["first_edge"] + edge) > 1e-6 or abs(edge + 1.20 + g["x_origin"]) > 1e-6:
-        raise ValueError("unsupported spawn or landing geometry")
-    return mesh, spec, a, w

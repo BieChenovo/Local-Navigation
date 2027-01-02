@@ -1,6 +1,15 @@
-# Stair XYZ Planner · 楼梯三维样条规划
+# XYZ-Planner · 三维局部轨迹规划
 
-从 Urban Stairs 的 OBJ 和两个平台端点自动找路，在同一次求解中更新三次 B 样条的 X、Y、Z 控制点。楼梯转角和绕行点由地图计算。对照组使用同一引导路线上的 SCAN C++ 局部规划器。两组共用仓库内的 SCAN 闭环跟踪器和 Isaac Lab 运动策略，仿真只接收机体系平面速度及偏航角速度。
+XYZ-Planner 沿引导路线联合优化三次 B 样条的 X、Y、Z 控制点，支持连续滚动重规划与整程求解。轨迹由 SCAN 闭环跟踪器转换为机体系水平速度和偏航角速度。
+
+当前评测使用 [Urban Stairs](../stairs-benchmark/) 的 OBJ、起终点和仿真真值位姿。地形模块从网格构建单层高程图并计算 A* 引导路线。分段 SCAN 对照使用同一引导线、跟踪器和 Isaac Lab 运动策略。接入其他环境时需要提供相应的地图、位姿和目标输入。
+
+| 选项 | 行为 |
+|---|---|
+| `--planner xyz-rolling` | 按跟踪状态更新局部轨迹 |
+| `--planner xyz` | 整程求解 XYZ 样条 |
+| `--planner scan` | 按引导线分段调用 SCAN |
+| `--planner both`（默认） | 分别运行整程 XYZ 和分段 SCAN |
 
 ## 直接对照
 
@@ -8,7 +17,7 @@
 
 ```bash
 source stairs-benchmark/env.sh /data/go2-runtime
-python Stair-XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-v1
+python XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-scan
 ```
 
 默认按[场景清单](../stairs-benchmark/urban/assets/catalog.json)顺序处理所有场景，种子为 42。Urban Stairs v1 共 32 个场景，每个场景有上下行两个方向、两个规划器，共 128 个规划请求。每个方向使用该方向的第一个候选起点，终点取反方向的第一个候选点。P03、R01、R04 的其他候选点不计入本轮。
@@ -22,7 +31,7 @@ python Stair-XYZ-Planner/compare.py --simulate --out stairs-benchmark/runs/xyz-v
 单独选择 `xyz-rolling`。默认的 `both` 仍运行分段 SCAN 和整程 XYZ。以下命令在已加载上述环境的 Linux 服务器上运行，省略 `--scenes` 时使用全部场景。
 
 ```bash
-python Stair-XYZ-Planner/compare.py --planner xyz-rolling --simulate --out stairs-benchmark/runs/xyz-rolling
+python XYZ-Planner/compare.py --planner xyz-rolling --simulate --out stairs-benchmark/runs/xyz-rolling
 ```
 
 - [rolling.py](rolling.py) 使用同一张完整地图与 A* 引导线。根据仿真机身 XY 在当前分支上的进度，沿引导线三维弧长向前看 3.5 m。参考点相对本段起点的三维位移达到 1 m 且机身有进展时，重新求解局部 XYZ 样条。进度不超过参考点的投影。转向冻结时暂停推进，窗口覆盖总终点后跟踪末段至结束。
@@ -35,8 +44,8 @@ python Stair-XYZ-Planner/compare.py --planner xyz-rolling --simulate --out stair
 Python 3.9+、NumPy、SciPy、C++14、Eigen 3 即可准备轨迹，单元测试还需要 trimesh。默认只生成轨迹。下面的命令均不启动物理仿真。
 
 ```bash
-python Stair-XYZ-Planner/compare.py --prepare-only --out stairs-benchmark/runs/xyz-cpu
-(cd Stair-XYZ-Planner && python -B -m unittest -v test_xyz test_rolling)
+python XYZ-Planner/compare.py --prepare-only --out stairs-benchmark/runs/xyz-cpu
+(cd XYZ-Planner && python -B -m unittest -v test_xyz test_rolling)
 ```
 
 ## 查看结果
@@ -45,6 +54,8 @@ python Stair-XYZ-Planner/compare.py --prepare-only --out stairs-benchmark/runs/x
 - `summary.csv` 逐行区分 planning、reference_pass、simulation、success。success 空白表示没有物理结果。规划拒绝、环境错误、物理失败分别记录。plan_s 是准备单个候选的耗时，含导出和子进程开销，不含公共 A* 与编译。
 - 例如 `U02/up/guide.csv` 是公共引导线。`U02/up/xyz/` 和 `U02/up/scan/` 保存 result.json。解出的轨迹另存为 plan.json 和 reference.csv。SCAN 子目标、每次重试和日志也保留在对应目录。
 - 完成仿真后查看 `rollout/summary.json` 与 `rollout/trajectory.npz`。后者包含实际位姿、足端、接触力、命令、参考 XYZ、跟踪器时钟及转向冻结标志。上行与下行均按资产中的起点、朝向和终点比较。[到达判定](../stairs-benchmark/README.md#go2-闭环回放的到达判定)检查目标水平误差、楼层、保持两秒、末秒足端位置、倾角与位移。终点不要求固定航向，四足承重仅作诊断。
+
+[time_spline.h](../stairs-benchmark/time_spline.h) 用控制点和节点时间计算每帧参考位置及其导数。它只负责样条求值，跟踪器用水平参考速度和位置误差计算指令。
 
 ### 评分约定
 
@@ -71,4 +82,4 @@ planning 为 ok 表示有可用于仿真的候选。缺少可达支撑、侧向�
 4. 分段 SCAN 保留 C++ 输出的时间节点。XYZ 按自身 0.18 m 采样间隔与 SCAN 的时间步长公式初始化，当前为 0.24 s。整程 XYZ 按导数控制点检查伸长时间，滚动版在必要时重新求解以维持接缝连续。两者采用相同的速度配置，采样、优化代价和重分配时间的实现仍有差异。仿真以 50 Hz 经过同一个 [trackStep](../SCAN-Planner/src/planner/plan_manage/include/plan_manage/closed_loop_tracking.h)，跨 SCAN 子段持续前视，保持同一航向锁存状态。Z 不直接作为速度命令。
 5. 当前假设平滑地形上方 40 ± 8 cm、最大坡度 30°、前后包络中心竖向净空 16 cm。优化时对平滑包络额外预留 2.6 cm，侧向目标余量 5 cm。密集采样按未平滑的栅格复查。参数是实验假设，几何检查不保证落足、稳定性或承载能力。
 
-可选场景见 `python Stair-XYZ-Planner/compare.py --help`。L01、L03、U01、U03 等陡梯可能超出上述假设，I01 有超门限级差，O01 可能无足够宽的通道。重叠梯段超出当前单层高度图的表达能力。C02 也会进入评测，当前地图会将上下平台判为不连通。两个规划器共用该地图与引导线，因此两组都会记录 `disconnected_support` 并继续下一场景。这类记录表示公共地形处理失败，不能直接归因于样条优化器。
+可选场景见 `python XYZ-Planner/compare.py --help`。L01、L03、U01、U03 等陡梯可能超出上述假设，I01 有超门限级差，O01 可能无足够宽的通道。重叠梯段超出当前单层高度图的表达能力。C02 也会进入评测，当前地图会将上下平台判为不连通。两个规划器共用该地图与引导线，因此两组都会记录 `disconnected_support` 并继续下一场景。这类记录表示公共地形处理失败，不能直接归因于样条优化器。
