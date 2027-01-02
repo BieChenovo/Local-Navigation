@@ -10,7 +10,8 @@ import tempfile
 import numpy as np
 from scipy.interpolate import BSpline
 
-from planner import resample, retime
+from planner import resample
+from scan_limits import LIMITS, THROUGH_SPEED
 from terrain import BODY, CELL, Rejected, interp
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +42,7 @@ def compile_scan(output, repo=HERE.parent):
             "-std=c++14",
             "-O1",
             "-Wno-narrowing",
+            *[f"-DGO2_{name.upper()}={value}" for name, value in LIMITS.items()],
             *["-I" + str(i) for i in includes],
             str(adapter / "run.cpp"),
             "-o",
@@ -109,8 +111,8 @@ def targets(terrain, guide, lift=0.0):
             b -= 1
         cuts.append(b)
     v = np.zeros_like(p)
-    v[1:-1, :2] = 0.32 * tangent[1:-1]
-    v[1:-1, 2] = 0.32 * np.gradient(gaussian_filter1d(z, 3.0), dist)[1:-1]
+    v[1:-1, :2] = THROUGH_SPEED * tangent[1:-1]
+    v[1:-1, 2] = THROUGH_SPEED * np.gradient(gaussian_filter1d(z, 3.0), dist)[1:-1]
     return np.column_stack((p[cuts], v[cuts]))
 
 
@@ -177,7 +179,8 @@ def attempt(terrain, guide, binary, folder, lift):
         errors.extend(
             np.linalg.norm(curve([k[3], k[-4]]) - anchors[i : i + 2, :3], axis=1)
         )
-        segments.append((q, retime(q, k)))
+        # SCAN has already refined and limited this segment. Keep its timing.
+        segments.append((q, k))
     if max(errors) > 0.10:
         raise Rejected("SCAN segment endpoint deviated by >0.10 m")
     return segments, dict(subgoals=len(blocks), max_anchor_error_m=float(max(errors)))

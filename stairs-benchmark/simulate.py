@@ -46,13 +46,22 @@ from scipy.spatial.transform import Rotation
 plan = None
 tracker = None
 urban = False
+rolling = False
 if args.height_plan:
-    from scan_tracking import Tracker, encode_command, load_flight, SCALES
+    from scan_tracking import (
+        ReplanFailed,
+        make_tracker,
+        encode_command,
+        load_flight,
+        SCALES,
+    )
 
     plan = json.loads(args.height_plan.read_text())
     if plan["direction"] != args.direction:
         raise ValueError("direction does not match the reference")
-    tracker = Tracker(plan)
+    tracker = make_tracker(plan)
+    rolling = plan.get("planner") == "xyz-rolling"
+    budget = plan["rolling"]["budget_s"] if rolling else plan["duration"]
     urban = plan.get("protocol") == "urban-v1"
     if urban:
         from urban_tracking import load_urban, outside, score_urban, spawn
@@ -125,7 +134,7 @@ def settings():
     cfg.observations.policy.enable_corruption = False
     cfg.commands.base_velocity.debug_vis = False
     if plan:
-        cfg.episode_length_s = max(cfg.episode_length_s, plan["duration"] + 14.0)
+        cfg.episode_length_s = max(cfg.episode_length_s, budget + 14.0)
         obs_scale = cfg.observations.single_obs.velocity_commands.scale
         if tuple(obs_scale) != SCALES:
             raise ValueError(f"unexpected single_obs command scaling: {obs_scale}")
@@ -188,8 +197,13 @@ def drive(env):
         facing, [math.cos(initial["yaw"]), math.sin(initial["yaw"])], atol=0.01
     )
     with torch.inference_mode():
-        ticks = math.ceil((plan["duration"] + 12.0) / dt) if plan else 700
+        ticks = math.ceil((budget + 12.0) / dt) if plan else 700
         for tick in range(ticks):
+            # Rolling duration is unknown at reset. As in the static protocols,
+            # allow at most 12 s beyond advancing reference time, including
+            # settling, heading freezes and the terminal hold.
+            if rolling and tick and tick * dt - tracking[-1][0] >= 12.0 - 1e-9:
+                break
             frame = obs["single_obs"].reshape(1, 45).clone()
             if tracker:
                 # Reuse the SCAN tracking law once per policy step. No wall clock,
@@ -199,7 +213,12 @@ def drive(env):
                     record = (0.0, *plan["poles"][0], False)
                 elif brake is None:
                     yaw = Rotation.from_quat(rows[-1]["quat_xyzw"]).as_euler("ZYX")[0]
-                    result = tracker.step(rows[-1]["xyz"], yaw, dt)
+                    try:
+                        result = tracker.step(rows[-1]["xyz"], yaw, dt)
+                    except ReplanFailed as error:
+                        print("replanning failed", error, flush=True)
+                        end = "replan_failed"
+                        break
                     command = result.command
                     record = (result.elapsed, *result.reference, result.frozen)
                     if result.finished:
@@ -289,6 +308,17 @@ def drive(env):
     if tracker:
         if urban:
             summary["planner"] = plan["planner"]
+        if rolling:
+            log = tracker.report()
+            (out / "rolling.json").write_text(
+                json.dumps(log, indent=2, allow_nan=False)
+            )
+            summary["rolling"] = dict(
+                window_count=len(log["windows"]),
+                episode_cap_s=budget + 12.0,
+                budget_s=min(budget, log["reference_s"]) + 12.0,
+                **{k: v for k, v in log.items() if k != "windows"},
+            )
         # Both protocols require settling at the requested horizontal endpoint.
         check_goal_xy(
             summary, data["xyz"][-1], plan["end_surface"], tracker.params["finish_dist"]

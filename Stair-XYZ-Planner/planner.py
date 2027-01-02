@@ -4,14 +4,19 @@ import math
 
 import numpy as np
 from scipy.interpolate import BSpline
+from scipy.linalg import cholesky, solve_triangular
 from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import minimize
 from scipy.sparse import csr_matrix
 
+from scan_limits import ACCEL, ACCEL_3D, REFINE_ACCEL, REFINE_SPEED, SPEED, SPEED_3D
 from terrain import BAND, BODY, CLEAR, GRADE, OFFSET, PADDING, RADIUS, interp
 
-SPEED = 0.48
-ACCEL = 0.75
+SPACING = 0.18
+# Use SCAN's initial interval rule with the XYZ spatial sampling distance.
+INITIAL_DT = SPACING / SPEED * 1.2
+GUIDE_WEIGHT = 0.16
+SMOOTH_WEIGHT = 0.022
 
 
 def resample(xy, spacing):
@@ -21,12 +26,12 @@ def resample(xy, spacing):
 
 
 def initial(terrain, guide):
-    xy = resample(guide, 0.18)
+    xy = resample(guide, SPACING)
     xy[1:-1] = gaussian_filter1d(xy, 0.95, axis=0)[1:-1]
     z = interp(terrain.height, terrain.index(xy))[0] + BODY
     z[0], z[-1] = terrain.start[2] + BODY, terrain.goal[2] + BODY
     q = np.pad(np.column_stack((xy, z)), ((2, 2), (0, 0)), mode="edge")
-    return q, (np.arange(len(q) + 4) - 3) * 0.41
+    return q, (np.arange(len(q) + 4) - 3) * INITIAL_DT
 
 
 def basis(knots, subdivisions):
@@ -71,16 +76,18 @@ def objective(terrain, base, knots, guide):
 
         # Stay in the A* corridor without locking the horizontal control points.
         delta = p[:, :2] - seed[:, :2]
-        cost += 0.16 * np.sum(delta**2) + 0.022 * np.sum(a * a)
-        dp[:, :2] += 0.16 * delta
-        da = 0.022 * a
-        for value, norm, limit, grad in (
-            (v[:, :2], speed, SPEED, dv[:, :2]),
-            (a, np.linalg.norm(a, axis=1), ACCEL, da),
-        ):
-            d = np.maximum(norm - limit, 0.0)
-            cost += 4 * np.sum(d * d)
-            grad += 4 * value * (d / np.maximum(norm, 1e-8))[:, None]
+        cost += GUIDE_WEIGHT * np.sum(delta**2) + SMOOTH_WEIGHT * np.sum(a * a)
+        dp[:, :2] += GUIDE_WEIGHT * delta
+        da = SMOOTH_WEIGHT * a
+        # Same feasibility quantities as SCAN: horizontal norm, |vz| and
+        # componentwise acceleration. Retain the XYZ quadratic cost.
+        d = np.maximum(speed - SPEED, 0.0)
+        cost += 4 * np.sum(d * d)
+        dv[:, :2] += 4 * d[:, None] * unit
+        for value, limit, grad in ((v[:, 2], SPEED, dv[:, 2]), (a, ACCEL, da)):
+            excess = value - np.clip(value, -limit, limit)
+            cost += 4 * np.sum(excess**2)
+            grad += 4 * excess
 
         slope = GRADE - 0.012
         d = np.maximum(np.abs(v[:, 2]) - slope * speed, 0.0)
@@ -114,28 +121,59 @@ def objective(terrain, base, knots, guide):
 
 
 def retime(q, k):
-    """Uniform dilation bounds all derivative control points, for both planners."""
+    """Apply SCAN's refinement thresholds and hard horizontal cap to XYZ.
+
+    Static trajectories start and end at rest. Rolling solves reuse the
+    scale to rebuild boundary poles, never to stretch an accepted splice.
+    """
     curve = BSpline(k, q, 3)
     vel = curve.derivative().c
     acc = curve.derivative(2).c
-    scale = max(
-        1.0,
-        np.linalg.norm(vel[:, :2], axis=1).max() / SPEED,
-        math.sqrt(np.linalg.norm(acc, axis=1).max() / ACCEL),
-    )
+    max_xy = np.linalg.norm(vel[:, :2], axis=1).max()
+    max_z = np.abs(vel[:, 2]).max()
+    max_axis = np.abs(acc).max()
+    scale = max(1.0, max_xy / SPEED)
+    if max_z > REFINE_SPEED:
+        scale = max(scale, max_z / SPEED)
+    if max_axis > REFINE_ACCEL:
+        scale = max(scale, math.sqrt(max_axis / ACCEL))
     return (k - k[3]) * scale
+
+
+def optimize(loss, initial_poles, dt):
+    """Precondition the interior offsets without changing any physical cost.
+
+    The acceleration Hessian grows as dt^-4. Approximate the smoothness and
+    guide terms with second differences, fixing both ends. For H = R.T R,
+    optimise y = R delta and map gradients back with R^-T.
+    """
+    n = len(initial_poles)
+    d2 = np.diff(np.eye(n + 4), n=2, axis=0)[:, 2:-2]
+    ratio = SMOOTH_WEIGHT / (GUIDE_WEIGHT * dt**4)
+    root = cholesky(np.eye(n) + ratio * np.dot(d2.T, d2))
+
+    def poles(y):
+        return initial_poles + solve_triangular(root, y.reshape(n, 3))
+
+    def transformed(y):
+        cost, grad = loss(poles(y).ravel())
+        return cost, solve_triangular(root, grad.reshape(n, 3), trans="T").ravel()
+
+    result = minimize(
+        transformed,
+        np.zeros(initial_poles.size),
+        jac=True,
+        method="L-BFGS-B",
+        options=dict(maxiter=380, maxcor=20, ftol=1e-10),
+    )
+    result.x = poles(result.x).ravel()
+    return result
 
 
 def fit(terrain, guide):
     q, k = initial(terrain, guide)
     loss = objective(terrain, q, k, guide)
-    result = minimize(
-        loss,
-        q[3:-3].ravel(),
-        jac=True,
-        method="L-BFGS-B",
-        options=dict(maxiter=380, maxcor=20, ftol=1e-10),
-    )
+    result = optimize(loss, q[3:-3], k[4] - k[3])
     qp = q.copy()
     qp[3:-3] = result.x.reshape(-1, 3)
     if not np.isfinite(qp).all() or not np.isfinite(result.fun):
@@ -150,17 +188,21 @@ def fit(terrain, guide):
     return [(qp, retime(qp, k))], report
 
 
-def measure(terrain, segments):
+def measure(terrain, segments, *, stop_times=None):
     """Common post-check. Query the unsmoothed disk maximum independently."""
     chunks, velocity, accel = [], [], []
-    for q, k in segments:
+    for i, (q, k) in enumerate(segments):
         b = BSpline(k, q, 3)
-        t = np.linspace(k[3], k[-4], max(501, 64 * (len(q) - 3) + 1))
+        stop = k[-4] if stop_times is None else stop_times[i]
+        if not k[3] < stop <= k[-4]:
+            raise ValueError("invalid reference interval")
+        t = np.linspace(k[3], stop, max(501, 64 * (len(q) - 3) + 1))
         chunks.append(b(t))
         velocity.append(b(t, 1))
         accel.append(b(t, 2))
     p, v = np.concatenate(chunks), np.concatenate(velocity)
-    if not np.isfinite(p).all() or not np.isfinite(v).all():
+    acc = np.concatenate(accel)
+    if not all(np.isfinite(a).all() for a in (p, v, acc)):
         raise ValueError("non-finite samples")
     xy = p[:, :2]
     speed, unit = tangents(v, direction(xy[1] - xy[0]), direction(xy[-1] - xy[-2]))
@@ -175,14 +217,15 @@ def measure(terrain, segments):
         roof = terrain.high[tuple(idx.T)]
         gap = min(gap, (p[:, 2] - roof - CLEAR).min())
         side = min(side, margin.min())
+    max_speed = np.linalg.norm(v, axis=1).max()
+    max_accel = np.linalg.norm(acc, axis=1).max()
     checks = dict(
         support=side >= 0,
         clearance=gap >= -1e-6,
         grade=angle.max() <= 30.001,
         height=error.max() <= BAND + 1e-6,
-        speed=speed.max() <= SPEED + 1e-6,
-        acceleration=np.linalg.norm(np.concatenate(accel), axis=1).max()
-        <= ACCEL + 1e-6,
+        speed=speed.max() <= SPEED + 1e-6 and max_speed <= SPEED_3D + 1e-6,
+        acceleration=max_accel <= ACCEL_3D + 1e-6,
     )
     return dict(
         failed=[key for key, ok in checks.items() if not ok],
@@ -192,4 +235,7 @@ def measure(terrain, segments):
         min_vertical_margin_m=float(gap),
         length_xy_m=float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum()),
         max_vxy=float(speed.max()),
+        max_speed_3d=float(max_speed),
+        max_accel_3d=float(max_accel),
+        max_accel_axis=float(np.abs(acc).max()),
     )

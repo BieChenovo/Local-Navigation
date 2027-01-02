@@ -91,6 +91,8 @@ def library():
     dll.tracker_new.restype = ct.c_void_p
     dll.tracker_append.argtypes = [ct.c_void_p, ct.c_int, ptr, ptr]
     dll.tracker_append.restype = ct.c_int
+    dll.tracker_replace.argtypes = dll.tracker_append.argtypes
+    dll.tracker_replace.restype = ct.c_int
     dll.tracker_step.argtypes = [ct.c_void_p] + [ct.c_double] * 5 + [ptr]
     dll.tracker_step.restype = ct.c_int
     dll.tracker_free.argtypes = [ct.c_void_p]
@@ -107,6 +109,14 @@ class Step:
     finished: bool
 
 
+def spline_inputs(q, k):
+    n = len(q)
+    if not 4 <= n <= 2048 or len(k) != n + 4 or any(len(p) != 3 for p in q):
+        raise ValueError("bad B-spline dimensions")
+    points = (ct.c_double * (3 * n))(*(x for p in q for x in p))
+    return n, points, (ct.c_double * len(k))(*k)
+
+
 class Tracker:
     def __init__(self, plan):
         if plan["solve"]["status"] != "ok" or plan["degree"] != 3:
@@ -115,12 +125,7 @@ class Tracker:
         self.dll = library()
         self.handle = None
         for piece in [plan, *plan.get("continuation", [])]:
-            q, k = piece["poles"], piece["knots"]
-            n = len(q)
-            if not 4 <= n <= 2048 or len(k) != n + 4 or any(len(p) != 3 for p in q):
-                raise ValueError("bad B-spline dimensions")
-            points = (ct.c_double * (3 * n))(*(x for p in q for x in p))
-            knots = (ct.c_double * len(k))(*k)
+            n, points, knots = spline_inputs(piece["poles"], piece["knots"])
             if self.handle is None:
                 self.handle = self.dll.tracker_new(
                     n,
@@ -133,6 +138,10 @@ class Tracker:
                 weakref.finalize(self, self.dll.tracker_free, self.handle)
             elif self.dll.tracker_append(self.handle, n, points, knots):
                 raise ValueError("invalid B-spline continuation")
+
+    def replace(self, poles, knots):
+        if self.dll.tracker_replace(self.handle, *spline_inputs(poles, knots)):
+            raise ValueError("invalid B-spline replacement")
 
     def step(self, xyz, yaw, dt):
         if (
@@ -149,6 +158,21 @@ class Tracker:
         if state < 0 or not all(map(math.isfinite, out)):
             raise RuntimeError("invalid tracking output")
         return Step(tuple(out[:3]), out[3], tuple(out[4:]), state == 1, state == 2)
+
+
+class ReplanFailed(Exception):
+    """The local planner could not extend the tracked reference."""
+
+
+def make_tracker(plan):
+    if plan.get("planner") == "xyz-rolling":
+        directory = str(HERE.parent / "Stair-XYZ-Planner")
+        if directory not in sys.path:
+            sys.path.insert(0, directory)
+        from rolling import RollingTracker
+
+        return RollingTracker(plan, Tracker(plan))
+    return Tracker(plan)
 
 
 def encode_command(frame, command):

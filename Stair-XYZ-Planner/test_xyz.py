@@ -11,7 +11,9 @@ from scipy.interpolate import BSpline
 
 from compare import Tracker, prepare, write_summary, comparison, main, parse_args
 from baseline import compile_scan
-from planner import initial, objective
+from planner import initial, objective, retime
+from scan_limits import SPEED, ACCEL, LIMITS, SPEED_3D, ACCEL_3D, REFINE_ACCEL
+from scan_tracking import parameters
 from terrain import ASSETS, Terrain, Rejected, asset
 from urban_tracking import load_urban, spawn, outside, score_urban
 
@@ -33,6 +35,26 @@ def integrate(plan):
 
 
 class TestPlanner(unittest.TestCase):
+    def test_integrated_navigation_limits(self):
+        self.assertEqual((SPEED, ACCEL), (0.90, 0.50))
+        self.assertEqual((SPEED_3D, ACCEL_3D), (1.90, 1.50))
+        self.assertAlmostEqual(REFINE_ACCEL, 0.7501)
+        p = parameters()
+        self.assertEqual((p["max_vxy"], p["max_vyaw"]), (1.0, 1.0))
+
+    def test_reference_limits_are_not_per_axis_speed_or_vector_acceleration(self):
+        knots = np.arange(-3, 5, dtype=float)
+        # Straight 0.8 m/s is legal. The same speed on each axis is not.
+        q = np.outer(np.arange(4), [0.8, 0.0, 0.0])
+        np.testing.assert_allclose(retime(q, knots), knots)
+        q[:, 1] = q[:, 0]
+        self.assertAlmostEqual(retime(q, knots)[-4], math.hypot(0.8, 0.8) / SPEED)
+        # Acceleration (.6, .6, 0) satisfies SCAN's per-axis refinement test.
+        q = np.outer([0.0, -0.3, 0.0, 0.3], [1.0, 1.0, 0.0])
+        np.testing.assert_allclose(retime(q, knots), knots)
+        q[1, 0] = -0.4
+        self.assertAlmostEqual(retime(q, knots)[-4], math.sqrt(0.8 / ACCEL))
+
     def test_geometry_refusals(self):
         with self.assertRaisesRegex(Rejected, "disconnected"):
             Terrain("I01")
@@ -54,14 +76,26 @@ class TestPlanner(unittest.TestCase):
     def test_rejected_scene_keeps_next_request(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "results"
-            main([
-                "--prepare-only", "--planner", "xyz", "--direction", "up",
-                "--scenes", "C02", "P01", "--out", str(root),
-            ])
+            main(
+                [
+                    "--prepare-only",
+                    "--planner",
+                    "xyz",
+                    "--direction",
+                    "up",
+                    "--scenes",
+                    "C02",
+                    "P01",
+                    "--out",
+                    str(root),
+                ]
+            )
             rejected = json.loads((root / "C02/up/xyz/result.json").read_text())
             self.assertEqual(rejected["planning"], "rejected")
             self.assertEqual(rejected["flags"], "disconnected_support")
-            summary = json.loads((root / "comparison.json").read_text())["totals"]["xyz"]
+            summary = json.loads((root / "comparison.json").read_text())["totals"][
+                "xyz"
+            ]
             self.assertEqual(summary["requested"], 2)
             self.assertEqual(summary["planned"], 1)
             self.assertEqual(summary["simulated"], 0)
@@ -97,6 +131,10 @@ class TestPlanner(unittest.TestCase):
                     tempfile.TemporaryDirectory() as tmp,
                 ):
                     plan = prepare(t, guide, way, "xyz", None, Path(tmp))
+                    self.assertEqual(plan["scan_limits"], LIMITS)
+                    self.assertLessEqual(plan["metrics"]["max_vxy"], SPEED + 1e-6)
+                    if name == "S02":
+                        self.assertGreater(plan["metrics"]["max_vxy"], 0.75)
                     self.assertTrue(plan["solve"]["converged"])
                     self.assertEqual(plan["metrics"]["failed"], [])
                     self.assertLess(integrate(plan), 0.15)
@@ -132,6 +170,9 @@ class TestPlanner(unittest.TestCase):
             compile_scan(binary)
             t = Terrain("S02")
             plan = prepare(t, t.guide(), "up", "scan", binary, Path(tmp))
+            self.assertEqual(plan["scan_limits"], LIMITS)
+            self.assertGreater(plan["metrics"]["max_vxy"], 0.60)
+            self.assertLessEqual(plan["metrics"]["max_vxy"], SPEED + 1e-6)
             self.assertTrue(plan["continuation"])
             self.assertLess(integrate(plan), 0.15)
             # Check the C++ composite reference exactly across the first join.

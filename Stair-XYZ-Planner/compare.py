@@ -17,11 +17,12 @@ from scipy.interpolate import BSpline
 
 from baseline import compile_scan, plan_scan
 from planner import fit, measure
+from scan_limits import LIMITS, THROUGH_SPEED
 from terrain import SCENES, Rejected, Terrain
 
 BENCH = Path(__file__).resolve().parents[1] / "stairs-benchmark"
 sys.path.insert(0, str(BENCH))
-from scan_tracking import Tracker  # noqa: E402
+from scan_tracking import Tracker, make_tracker  # noqa: E402,F401 - Tracker used by test_xyz
 
 
 def save(path, obj):
@@ -44,11 +45,16 @@ def prepare(terrain, guide, direction, method, binary, folder):
         start_surface=start["surface_xyz"],
         end_surface=goal["surface_xyz"],
         degree=3,
+        scan_limits=LIMITS,
     )
     if method == "scan":
         segments, info = plan_scan(terrain, guide, binary, folder)
     elif method == "xyz":
         segments, info = fit(terrain, guide)
+    elif method == "xyz-rolling":
+        from rolling import prepare_first
+
+        segments, info, plan["rolling"] = prepare_first(terrain, guide)
     else:
         raise ValueError("unknown planner")
 
@@ -160,9 +166,18 @@ def trial(folder, scene, way, method, seed, binary, lab, inputs):
             min_side_margin_m=metrics["min_side_margin_m"],
             max_grade_deg=metrics["max_grade_deg"],
             min_vertical_margin_m=metrics["min_vertical_margin_m"],
+            max_vxy=metrics["max_vxy"],
+            max_speed_3d=metrics["max_speed_3d"],
+            max_accel_3d=metrics["max_accel_3d"],
+            max_accel_axis=metrics["max_accel_axis"],
         )
+        if method == "xyz-rolling":
+            row["initial_duration_s"] = row.pop("duration_s")
+            row["initial_flags"] = row["flags"]
+            row["reference_pass"] = None
+            row["metrics_scope"] = "first_window"
         if row["planning"] == "ok":
-            tracker = Tracker(plan)
+            tracker = make_tracker(plan)
             yaw = math.radians(plan["yaw_deg"])
             tracker.step(
                 plan["poles"][0], math.atan2(math.sin(yaw), math.cos(yaw)), 0.02
@@ -170,6 +185,28 @@ def trial(folder, scene, way, method, seed, binary, lab, inputs):
             if lab is not None:
                 row["simulation"] = "running"
                 result = simulate(folder, way, seed, lab)
+                if method == "xyz-rolling":
+                    log = result["rolling"]
+                    row.update(
+                        windows=log["window_count"],
+                        rolling_solve_s=log["solve_s"],
+                        duration_s=log["reference_s"],
+                        budget_s=log["budget_s"],
+                        episode_cap_s=log["episode_cap_s"],
+                        replan_failure=log["failure"],
+                    )
+                    used = log["used_metrics"]
+                    if used:
+                        row.update(
+                            metrics_scope="tracked_prefixes",
+                            flags=",".join(used["failed"]),
+                        )
+                        for key in used.keys() & row.keys():
+                            row[key] = used[key]
+                        if log["reference_complete"]:
+                            row["reference_pass"] = not used["failed"]
+                    if log["failure"]:
+                        row.update(planning="replan_failed", flags=log["failure"])
                 row.update(
                     simulation=result["end"],
                     success=result["success"],
@@ -215,6 +252,13 @@ def comparison(rows):
             reached=sum(r["success"] for r in finished) if finished else None,
             errors=sum("error" in r for r in records),
         )
+        if planner == "xyz-rolling":
+            totals[planner].update(
+                reference_evaluated=sum(
+                    r.get("reference_pass") is not None for r in records
+                ),
+                replan_failed=sum(r["planning"] == "replan_failed" for r in records),
+            )
     pairs = {}
     for row in rows:
         if row["success"] is not None:
@@ -261,7 +305,9 @@ def parse_args(argv=None):
         help="scene IDs to run (default: every scene in urban/assets/catalog.json)",
     )
     parser.add_argument("--direction", choices=["up", "down", "both"], default="both")
-    parser.add_argument("--planner", choices=["xyz", "scan", "both"], default="both")
+    parser.add_argument(
+        "--planner", choices=["xyz", "xyz-rolling", "scan", "both"], default="both"
+    )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--out", type=Path, required=True)
     mode = parser.add_mutually_exclusive_group()
@@ -296,6 +342,8 @@ def main(argv=None):
             scenes=args.scenes,
             directions=directions,
             methods=methods,
+            scan_limits=LIMITS,
+            through_speed=THROUGH_SPEED,
             seed=args.seed,
             simulate=args.simulate,
         ),

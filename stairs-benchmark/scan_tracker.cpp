@@ -30,6 +30,8 @@ struct Controller {
   scan_planner::TrackingParams params;
   double elapsed = 0;
 
+  explicit Controller(scan_planner::TrackingParams p) : params(p) {}
+
   Controller(int n, const double *q, const double *k, const double *p)
       : params{p[0],p[1],p[2],p[3],p[4],p[5],p[6],p[7]} {
     append(n,q,k);
@@ -56,6 +58,20 @@ int tracker_append(void *ptr, int n, const double *q, const double *k) {
   try {
     if (!ptr || n<4 || n>2048 || !q || !k) return -1;
     static_cast<Controller *>(ptr)->append(n,q,k);
+    return 0;
+  } catch (...) { return -1; }
+}
+
+// Only reset the local spline clock. Build before swapping so malformed
+// replacements cannot clear the active path or the heading hysteresis.
+int tracker_replace(void *ptr, int n, const double *q, const double *k) {
+  try {
+    if (!ptr || n<4 || n>2048 || !q || !k) return -1;
+    auto &current = *static_cast<Controller *>(ptr);
+    Controller next(current.params);
+    next.hold = current.hold;
+    next.append(n,q,k);
+    current = std::move(next);
     return 0;
   } catch (...) { return -1; }
 }
