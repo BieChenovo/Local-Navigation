@@ -9,11 +9,18 @@
   <arg name="odom_max_age" default="1.0"/>
   <arg name="cloud_max_age" default="1.0"/>
   <arg name="odom_warn_age" default="0.35"/>
-  <!-- Zero disables only fixed caps. The route-relative displacement check
-       and SCAN's local planning horizon still apply. -->
+  <!-- Zero disables each cap. No implicit route-length radius. -->
   <arg name="max_goal_xy" default="0.0"/>
   <arg name="max_goal_distance" default="0.0"/>
   <arg name="max_trial_displacement" default="0.0"/>
+  <arg name="trial_bounds_xy" default="off"/>
+  <arg name="track_error_xy_m" default="0.75"/>
+  <arg name="track_error_hold_s" default="0.50"/>
+  <arg name="progress_min_m" default="0.10"/>
+  <arg name="progress_timeout_s" default="12.0"/>
+  <arg name="progress_min_yaw_rad" default="0.05"/>
+  <arg name="odom_jump_margin_m" default="0.35"/>
+  <arg name="odom_jump_margin_rad" default="0.35"/>
   <arg name="velocity_topic" value="$(eval '/scan_navigation/cmd_vel' if arg('enable_motion') else '/scan_navigation/shadow_cmd_vel')"/>
   <!-- Reference speed and closed-loop output have separate horizontal budgets. -->
   <arg name="max_vel" default="0.90"/>
@@ -50,6 +57,14 @@
     <param name="max_goal_xy" value="$(arg max_goal_xy)" type="double"/>
     <param name="max_goal_distance" value="$(arg max_goal_distance)" type="double"/>
     <param name="max_trial_displacement" value="$(arg max_trial_displacement)" type="double"/>
+    <param name="trial_bounds_xy" value="$(arg trial_bounds_xy)" type="str"/>
+    <param name="track_error_xy_m" value="$(arg track_error_xy_m)" type="double"/>
+    <param name="track_error_hold_s" value="$(arg track_error_hold_s)" type="double"/>
+    <param name="progress_min_m" value="$(arg progress_min_m)" type="double"/>
+    <param name="progress_timeout_s" value="$(arg progress_timeout_s)" type="double"/>
+    <param name="progress_min_yaw_rad" value="$(arg progress_min_yaw_rad)" type="double"/>
+    <param name="odom_jump_margin_m" value="$(arg odom_jump_margin_m)" type="double"/>
+    <param name="odom_jump_margin_rad" value="$(arg odom_jump_margin_rad)" type="double"/>
     <remap from="/scan_navigation/cmd_vel" to="$(arg velocity_topic)"/>
     <param name="max_vxy" value="$(arg max_vxy)" type="double"/>
     <param name="max_vyaw" value="$(arg max_vyaw)" type="double"/>

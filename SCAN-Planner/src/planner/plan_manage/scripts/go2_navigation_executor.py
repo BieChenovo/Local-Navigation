@@ -16,6 +16,7 @@ from rotation_controller import (CLEARANCE, MAX_MAP_AGE, MAX_STATE_AGE, RATE_TOL
                                  TurnFailure, TurnMapPending, TurnServer, check_sweep,
                                  timing_summary, turn_timing, world_yaw, wrap)
 from scan_goal_geometry import distance, goal_reference, reference_path, sample_spline, xyz
+from tracking_monitor import Track, TrackingMonitor, TrackingViolation, inside, settings
 
 # Localization error applies to the measured body, not to SCAN's own targets.
 BODY_XY_M, BODY_Z_M = .30, .30
@@ -75,23 +76,17 @@ def limited(v, limits):
     scale = max_vxy / speed if speed > max_vxy else 1.
     return vx * scale, vy * scale, max(-max_vyaw, min(max_vyaw, yaw))
 
-def motion_error(history, window=4.0):
-    if len(history)<2 or history[-1]['time']-history[0]['time']<window:
-        return None
-    first=history[0]
-    translation_requested=all(math.hypot(*p['cmd'][:2])>.05 for p in history)
-    turn_requested=all(abs(p['cmd'][2])>.15 for p in history)
-    if translation_requested:
-        progress=max(math.hypot(p[key][0]-first[key][0],p[key][1]-first[key][1])
-                     for p in history for key in ('odom','sdk_position'))
-        if progress<.015:
-            return 'translation stalled: command present but <1.5cm motion in 4s'
-    if turn_requested:
-        progress=max(abs(math.atan2(math.sin(p[key]-first[key]),math.cos(p[key]-first[key])))
-                     for p in history for key in ('odom_yaw','sdk_yaw'))
-        if progress<.02:
-            return 'rotation stalled: command present but <0.02rad motion in 4s'
-    return None
+
+class TraceTail(deque):
+    """Bound memory during long tracking sessions without writing on the control loop."""
+    def __init__(self, limit):
+        super().__init__(maxlen=limit)
+        self.dropped = 0
+
+    def append(self, item):
+        if len(self) == self.maxlen:
+            self.dropped += 1
+        super().append(item)
 
 
 def coordinates(point):
@@ -163,8 +158,10 @@ def trial_reference(body, ground, height, horizon, max_goal_xy=0., max_goal_dist
                 intermediate_waypoints=len(via), horizon_m=horizon)
 
 
-def route_reference(body, msg, height, horizon, limits):
+def route_reference(body, msg, height, horizon, limits, bounds=None):
     points = goal_points(msg)
+    if not all(inside(bounds, p) for p in (body, *points)):
+        raise ValueError('body or waypoint outside trial_bounds_xy')
     return trial_reference(body, points[-1], height, horizon, limits['max_goal_xy'],
                            limits['max_goal_distance'], via=points[:-1])
 
@@ -316,6 +313,8 @@ def main():
     range_limits = {key: float(rospy.get_param('~'+key, 0.)) for key in
                     ('max_goal_xy', 'max_goal_distance', 'max_trial_displacement')}
     validate_range_limits(**range_limits)
+    monitor_params = settings(rospy.get_param)
+    bounds = monitor_params['trial_bounds_xy']
     requested_yaw_limit = float(rospy.get_param('~max_vyaw', MAX_VYAW_RAD_S))
     limits = effective_speed_limits((float(rospy.get_param('~max_vxy', .75)), requested_yaw_limit))
     if requested_yaw_limit > limits[1]:
@@ -436,12 +435,10 @@ def main():
         nonlocal last_path_stamp, newest_goal_stamp, fresh_goal_required
         boot = time.monotonic()
         goal_msg = request = request_receipt = None
-        sent = stamp = forwarded = expires = begin = settled = idle = None
-        origin = None
+        sent = stamp = forwarded = expires = begin = settled = None
         last_id = -1
-        history = deque()
-        samples = []
-        accepted_curves = []
+        samples = TraceTail(15000)
+        accepted_curves = TraceTail(2048)
         rejected_goals = deque(maxlen=32)
         input_ages = {}
         input_timing = {}
@@ -457,12 +454,14 @@ def main():
         arrival_result = None
         released = None
         final_segment = False
-        displacement_limit = None
+        displacement_limit = range_limits['max_trial_displacement'] or None
+        monitor = TrackingMonitor(monitor_params, limits, displacement_limit, enable_motion)
+        tracking_failure = None
         replacement = None
         previous_tick = boot
         last_enable_sent = None
         max_enable_gap = 0.
-        sdk_calls = []
+        sdk_calls = TraceTail(15000)
         turn_job = turn = None
         turn_complete = preview = False
         switched_at = last_progress = ready_sample = None
@@ -562,6 +561,7 @@ def main():
         rospy.loginfo('Fixed caps (0=off): route XY=%.3fm, route 3D=%.3fm, trial displacement=%.3fm; '
                       'planning horizon=%.3fm.', range_limits['max_goal_xy'], range_limits['max_goal_distance'],
                       range_limits['max_trial_displacement'], horizon)
+        rospy.loginfo('Tracking checks: %s', monitor_params)
         try:
             if fresh_goal_required:
                 # Discard requests queued during cleanup. A failed task may only
@@ -661,7 +661,13 @@ def main():
                     rospy.logwarn_throttle(2., 'Localization latency warning: odometry age %.3fs exceeds '
                                           'warning %.3fs but is within max %.3fs; this warning does not pause tracking.',
                                           input_ages['odometry'], odom_warn_age, odom_max_age)
+                yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
                 if phase == 'tracking':
+                    aligning = enable_motion and yaw_hold and settled is None
+                    monitor.observe(now, input_timing['odometry_stamp'], body, yaw,
+                                    state.position if enable_motion else body,
+                                    paused=bool(yaw_hold) or settled is not None,
+                                    heading_yaw=state.imu_state.rpy[2] if aligning else None)
                     keep_tracker_enabled()
                 if turn_job:
                     # Pair the frame and its receipt times even if a callback arrives mid-check.
@@ -770,7 +776,7 @@ def main():
                         # Preemption never splices a new task onto an enabled tracker.
                         # Recheck again after the release, against the updated body pose.
                         try:
-                            route_reference(body, received[0], height, horizon, range_limits)
+                            route_reference(body, received[0], height, horizon, range_limits, bounds)
                         except ValueError as exc:
                             if owns_control or phase != 'planning':
                                 raise
@@ -788,7 +794,7 @@ def main():
                         # Internal waiting must not age an already accepted goal out.
                         request_receipt = dict(received[2], wait_elapsed=now-received[1])
                     try:
-                        request = route_reference(body, goal_msg, height, horizon, range_limits)
+                        request = route_reference(body, goal_msg, height, horizon, range_limits, bounds)
                     except ValueError as exc:
                         if owns_control:
                             raise
@@ -825,7 +831,13 @@ def main():
                         try:
                             duration, destination, start_error = validate_plan(
                                 plan, body, request, rolling=(phase == 'tracking' and last_id >= 0))
-                        except GoalMismatch as exc:
+                            if not inside(bounds, body):
+                                raise TrackingViolation('bounds', 'measured body outside trial_bounds_xy')
+                            if not inside(bounds, destination):
+                                raise TrackingViolation('bounds', 'effective destination outside trial_bounds_xy')
+                            curve = Track([coordinates(p) for p in spline.pos_pts],
+                                          spline.knots, spline.order, bounds)
+                        except (GoalMismatch, TrackingViolation) as exc:
                             # Both first plans and post-takeover replans use 'planning'.
                             # Never rearm after takeover or during shadow tracking.
                             if owns_control or phase != 'planning':
@@ -885,21 +897,22 @@ def main():
                                      xy_m=start_error['xy_m'], z_m=start_error['z_m'])
                         rospy.loginfo('SCAN trajectory %s, local=%s, final=%s, terminal=%s',
                                       last_id, local_target, effective_target, final_segment)
+                        delivery_stamp = rospy.Time.now().to_sec()
+                        monitor.accept(delivery_stamp, last_id, curve)
                         if phase == 'planning':
                             phase = 'tracking'
                             status_pub.publish(phase)
                             # One clock and origin per task, shared by all rolling plans.
                             begin = now
-                            displacement_limit = max(3.7, request['distance_m'] + 1.)
-                            if range_limits['max_trial_displacement']:
-                                displacement_limit = min(displacement_limit, range_limits['max_trial_displacement'])
-                            origin = tuple(state.position) if enable_motion else body
+                            monitor.observe(now, input_timing['odometry_stamp'], body, yaw,
+                                            state.position if enable_motion else body, paused=True)
                             keep_tracker_enabled()
                             rospy.logwarn('Automatic tracking started: body goal %s, traj %s, motion=%s.',
                                           effective_target, last_id, enable_motion)
                         forwarded = time.monotonic()
                         accepted_pub.publish(spline)
                         accepted_curves.append(dict(traj_id=last_id, stamp=ros_now, order=spline.order,
+                                                    delivery_stamp=delivery_stamp,
                                                     start_error=start_error, spline_stamp=start_stamp,
                                                     odometry_stamp=input_timing['odometry_stamp'],
                                                     request_stamp=stamp, local_target=local_target,
@@ -911,10 +924,6 @@ def main():
                 if not frozen or now-frozen[1] > .25:
                     raise ValueError('tracker feedback stale')
 
-                if now-begin > 60:
-                    raise ValueError('mission tracking timeout (60 s)')
-                if distance(origin, state.position if enable_motion else body) > displacement_limit:
-                    raise ValueError('mission displacement exceeds %.3f m' % displacement_limit)
                 target = effective_target
                 within_goal = final_segment and at_goal(body, target, check_height=check_goal_height)
                 requested_xy, requested_z = position_error(body, request['target_body'])
@@ -960,9 +969,9 @@ def main():
                 v = limited((cmd.linear.x, cmd.linear.y, cmd.angular.z), limits)
                 if within_goal:
                     v = (0., 0., 0.)
-                yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
                 sample = dict(time=now-begin, stamp=ros_now, odom=body, odom_yaw=yaw, cmd=v,
                               traj_id=last_id, yaw_hold=bool(yaw_hold),
+                              tracking=dict(monitor.latest),
                               odometry_age=ros_now-odom.header.stamp.to_sec(),
                               cloud_age=ros_now-cloud.header.stamp.to_sec(),
                               remaining=distance(body, target))
@@ -971,12 +980,6 @@ def main():
                                   sdk_roll=last_sdk_posture['rpy_rad'][0],
                                   sdk_pitch=last_sdk_posture['rpy_rad'][1],
                                   sdk_body_height_m=last_sdk_posture['body_height_m'])
-                    history.append(sample)
-                    while len(history)>1 and sample['time']-history[1]['time']>=4.:
-                        history.popleft()
-                    stalled = motion_error(history)
-                    if stalled:
-                        raise ValueError(stalled)
                 samples.append(sample)
                 if stop.is_set() or rospy.is_shutdown():
                     break
@@ -985,12 +988,16 @@ def main():
                         raise ValueError('SDK control was not prepared before tracking')
                     if stop.is_set() or data.get('emergency') or call_sport('Move', *v):
                         raise ValueError('stopped or SDK send failed')
-                if max(abs(x) for x in v) < .001 and not within_goal:
-                    idle = now if idle is None else idle
-                    if now-idle > 1.:
-                        raise ValueError('controller stopped before XYZ arrival')
-                else:
-                    idle = None
+        except TrackingViolation as exc:
+            tracking_failure = exc.kind
+            reason = str(exc)
+            # Re-arm only after the existing cleanup confirms release. A new
+            # request must arrive after this failure, never during cleanup.
+            resume = exc.recoverable
+            if resume:
+                rospy.logwarn('Ending current goal: %s', reason)
+            else:
+                rospy.logerr('Tracking aborted: %s', reason)
         except TurnFailure as exc:
             resume = True  # release failure below overrides this
             reason = str(exc)
@@ -1056,6 +1063,10 @@ def main():
                     rospy.loginfo('%s', timing_summary(turn_job.checks[-1]))
             if not rospy.is_shutdown():
                 freeze_pub.publish(True)
+            if tracking_failure and not rospy.is_shutdown():
+                feedback('tracking_failure', request_receipt['stamp'], kind=tracking_failure,
+                         reason=reason, release_confirmed=released, tracking=monitor.latest,
+                         recoverable=resume and not stop.is_set())
             if arrival_result and not rospy.is_shutdown():
                 feedback('arrival', request_receipt['stamp'], result=arrival_result, traj_id=last_id,
                          xy_m=last_goal_error['xy_m'], z_m=last_goal_error['z_m'],
@@ -1083,12 +1094,16 @@ def main():
                                       odom_max_age=odom_max_age, odom_warn_age=odom_warn_age,
                                       cloud_max_age=cloud_max_age,
                                       range_limits=range_limits, displacement_limit=displacement_limit,
+                                      tracking_checks=monitor_params, tracking_failure=tracking_failure,
+                                      last_tracking=dict(monitor.latest),
                                       goal_receipt=request_receipt, goal_wait_timeout=goal_wait_timeout,
                                       speed_limits=dict(max_vxy=limits[0], max_vyaw=limits[1]),
                                       last_input_ages=input_ages,
                                       input_timing=input_timing, rejected_goals=list(rejected_goals),
-                                      max_enable_gap_s=max_enable_gap, sdk_calls=sdk_calls,
-                                      accepted_curves=accepted_curves, samples=samples))
+                                      max_enable_gap_s=max_enable_gap, sdk_calls=list(sdk_calls),
+                                      trace_dropped=dict(samples=samples.dropped, sdk_calls=sdk_calls.dropped,
+                                                         accepted_curves=accepted_curves.dropped),
+                                      accepted_curves=list(accepted_curves), samples=list(samples)))
             if request or rejected_goals or not (log_dir / 'scan_navigation_tracking.json').exists():
                 (trace_dir / ('trial_'+str(time.time_ns())+'.json')).write_text(payload)
                 (log_dir / 'scan_navigation_tracking.json').write_text(payload)
@@ -1096,7 +1111,7 @@ def main():
         if resume and not stop.is_set() and not rospy.is_shutdown():
             if turn_job:
                 return None
-            if arrival_result == 'not_reached':
+            if arrival_result == 'not_reached' or tracking_failure:
                 fresh_goal_required = True
             with data_lock:
                 current = data.get('goal')

@@ -189,6 +189,19 @@ class GoalTerminalTest(unittest.TestCase):
             self.client.submit([(1, 0, 0)])
         pub.publish.assert_called_once()
 
+    def test_long_tracking_keeps_terminal_until_waiting(self):
+        self.status('tracking','releasing','waiting')
+        self.client.result_received.set()
+        with patch.object(goal.time,'monotonic',side_effect=[0.,.1,181.,182.]):
+            self.client.wait_idle()
+        self.assertTrue(self.output.getvalue().strip().endswith('waiting'))
+
+    def test_long_tracking_still_detects_disconnect(self):
+        self.status('tracking')
+        self.client.status.get_num_connections.return_value = 0
+        with self.assertRaises(RuntimeError):
+            self.client.wait_idle()
+
     def test_start_warning_and_terminal_miss_do_not_exit_or_resubmit(self):
         def missed(msg):
             stamp = msg.header.stamp
@@ -210,6 +223,28 @@ class GoalTerminalTest(unittest.TestCase):
         self.client.submit([(1,0,-.4),(2,0,-.4)])
         self.assertIn('已到达终点', self.output.getvalue())
         self.assertEqual(self.output.getvalue().count('SDK 已确认'),1)
+
+    def test_tracking_failure_uses_matching_goal_and_reports_release(self):
+        self.client.goal_stamp = 3.
+        self.feedback('tracking_failure',2.,kind='off_path',reason='old',release_confirmed=True)
+        self.assertFalse(self.client.result_received.is_set())
+        self.feedback('tracking_failure',3.,kind='off_path',reason='0.90 m',release_confirmed=True,
+                      recoverable=True)
+        self.assertTrue(self.client.result_received.is_set())
+        self.assertIn('[WARN] 本次目标未完成，持续偏离轨迹', self.output.getvalue())
+        self.assertIn('恢复遥控', self.output.getvalue())
+        self.feedback('tracking_failure',3.,kind='no_progress',reason='12 s',release_confirmed=True,
+                      recoverable=True)
+        self.assertIn('[WARN] 本次目标未完成，长时间没有路径进展',self.output.getvalue())
+        self.feedback('tracking_failure',3.,kind='no_progress',reason='12 s',release_confirmed=True,
+                      recoverable=True,tracking={'progress_mode':'heading'})
+        self.assertIn('[WARN] 本次目标未完成，对准航向',self.output.getvalue())
+        self.feedback('tracking_failure',3.,kind='no_progress',reason='12 s',release_confirmed=False,
+                      recoverable=False)
+        self.assertIn('[ERROR] 本次导航中止，长时间没有路径进展',self.output.getvalue())
+        self.feedback('tracking_failure',3.,kind='odom_jump',reason='1 m',release_confirmed=False)
+        self.assertIn('[ERROR] 本次导航中止，定位跳变',self.output.getvalue())
+        self.assertIn('请立即人工接管', self.output.getvalue())
 
     def test_stale_or_unknown_feedback_cannot_signal_idle(self):
         self.client.goal_stamp = 5.

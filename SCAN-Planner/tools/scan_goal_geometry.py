@@ -46,7 +46,7 @@ def fresh_result(sent_stamp, reference_stamp, spline_stamp):
             and sent_stamp > 0 and sent_stamp <= reference_stamp <= spline_stamp)
 
 
-def sample_spline(points, knots, degree, count=101):
+def sample_spline(points, knots, degree, count=101, *, per_span=None):
     points, knots = [xyz(p) for p in points], [float(t) for t in knots]
     if degree != 3 or len(points) < 4 or len(knots) != len(points) + degree + 1:
         raise ValueError('Invalid cubic B-spline dimensions')
@@ -55,9 +55,16 @@ def sample_spline(points, knots, degree, count=101):
     low, high = knots[degree], knots[len(points)]
     if high <= low or count < 2:
         raise ValueError('Invalid B-spline duration or sample count')
+    if per_span is None:
+        times = (low + (high-low)*step/(count-1) for step in range(count))
+    else:
+        # Cover short knot spans too. The executor caches this once per plan.
+        if per_span < 1:
+            raise ValueError('Invalid samples per span')
+        times = [knots[i] + (knots[i+1]-knots[i])*j/per_span
+                 for i in range(degree, len(points)) for j in range(per_span)] + [high]
     result = []
-    for step in range(count):
-        t = low + (high-low) * step / (count-1)
+    for t in times:
         k = min(len(points)-1, max(degree, bisect.bisect_right(knots, t)-1))
         d = [p[:] for p in points[k-degree:k+1]]
         for r in range(1, degree+1):

@@ -46,7 +46,9 @@ cd Local-Navigation
 
 ## Go2-1 实机导航
 
-**验证范围**　2026-12-19 的平地初版已在 Go2-1 完成单点导航和连续目标实测。本次转向碰撞检测、静止预检和时延诊断更新已通过 Mac 离线测试，尚待 ROS1 编译和实机验证。自主上下楼仍待验证，楼梯测试曾出现轨迹偏离楼梯方向的问题。
+**实验基线 `scan-go2-baseline-v1`**　2027-01-02 在 Go2-1 上编译并实测。平地连续两次 XYZ 任务均报告到达。位置由 Elevator-LIO 估计，未使用外部真值。自主上下楼尚未通过实机验收。
+
+**已知限制**　原地转向 60° 和 180° 时，执行器分别累计约 54.6° 和 73.6° 后中止。LIO 估计的水平位移分别达到 10.2 cm 和 12.0 cm，超过 10 cm 保护阈值。两次均收到停车和恢复遥控回执。操作者未观察到明显平移，但定位在转向后继续漂移。出现此现象时应暂停导航，重新核实定位和场地坐标。
 
 ROS1 Noetic 下的 SCAN-Planner Mode 3 连续导航。上层提交当前 `world` 坐标系中的单个地面目标或一组有序途经点。SCAN 滚动规划三维机身轨迹，跟踪器输出前进、横移和偏航速度。
 
@@ -121,7 +123,7 @@ python3 ~/yichenwang/SCAN-Planner/tools/goal.py
 
 每行提交一个任务。单点用 `X Y Z`，多点用 `X1 Y1 Z1; X2 Y2 Z2`。将字母替换为本次实测值，最后一点是终点。**实机模式按回车即提交，通过校验后自动运动。** 等输入提示再次出现再提交下一行。若只检查输入格式，可在命令末尾加 `--dry-run`，此时不连接 ROS。
 
-`q` 退出输入端。`Ctrl+C` 不会停止已经提交的 XYZ 任务。导航重启后重新打开输入端。位置目标的回显来自 `/scan_navigation/feedback`，包括滚动起点偏差和最终到达结果。
+`q` 退出输入端。`Ctrl+C` 不会停止已经提交的 XYZ 任务。导航重启后重新打开输入端。位置目标的回显来自 `/scan_navigation/feedback`，包括滚动起点偏差、跟踪中止原因和最终到达结果。
 
 ### 原地相对转向
 
@@ -193,13 +195,14 @@ rosservice call /scan_navigation/stop
 
 终端①按 `Ctrl+C` 可结束整套启动程序。查看话题时按 `Ctrl+C` 只停止显示。
 
-调用 `/scan_navigation/stop` 会结束导航进程。实机跟踪 XYZ 轨迹时发生遥控接管、跟踪超时、反馈失效或紧急停止，执行器会尝试停止并恢复遥控，退出后整套 launch 随之结束。请现场确认停稳和控制权。切换方案前结束自己启动的上一套节点，避免重复占用雷达和 IMU。roslaunch 会启动或复用 11311 master。
+调用 `/scan_navigation/stop` 会结束导航进程。实机跟踪出现持续偏离或无进展时，执行器结束当前目标，收到停车和恢复遥控的成功回执后回到 `waiting`，输入端显示 `[WARN]`。执行中出现定位跳变、越界、反馈失效或控制权归还未确认时，执行器可能退出并结束整套 launch。请现场确认停稳和控制权。切换方案前结束自己启动的上一套节点，避免重复占用雷达和 IMU。roslaunch 会启动或复用 11311 master。
 
 ## Foxglove 与运行检查
 
 Foxglove 桌面 App 使用 Foxglove WebSocket 连接 `ws://100.124.246.122:8765`，3D 显示参考系选择 `world`，启用以下话题。
 
 - `/foxglove/cloud` 显示点云。
+- `/foxglove/occupancy` 和 `/foxglove/occupancy_inflate` 分别显示占据图与膨胀图。预览按需订阅，每秒刷新一次。Go2 的 `grid_map/display_cloud_hz=2.0` 只限制两张显示点云，无订阅时跳过生成。地图融合、碰撞检测与转向保护仍独立运行。
 - `/scan_planner_node/goal_point` 显示机身目标。
 - `/scan_planner_node/global_list` 显示参考路线。
 - `/scan_planner_node/optimal_list` 显示优化轨迹。
@@ -222,12 +225,15 @@ rostopic hz /LIO/odom_vehicle
 | 任务距离 | 无固定上限。相邻点之间（含起点）的水平间距至少 0.15 m |
 | 局部规划视距 | 沿参考轨迹累计约 3.5 m 选点，遇到占用可前后调整。执行器不按局部目标或样条控制点距机身的半径拒绝轨迹 |
 | 全局终点被占用 | 允许沿参考轨迹回退至多 0.50 m，以生效终点判断到达。报告保留原目标和生效目标 |
-| 位移保护 | 从跟踪起点计算，允许位移为 `max(3.7 m, 参考折线三维长度 + 1 m)` |
-| 跟踪时限 | 首次进入 `tracking` 后整项任务共用 60 秒，滚动重规划不重置 |
+| 位移与区域 | 默认不限制起点半径。`max_trial_displacement` 为正数时限制距跟踪起点的三维位移。`trial_bounds_xy` 默认关闭 |
+| 跟踪时限 | 不限制整次任务时长，保留局部轨迹有效期、输入时效和控制器心跳检查 |
+| 路径偏离 | 按 LIO 时间戳匹配已交付的局部轨迹。水平偏离超过 0.75 m 且持续至少 0.50 s 时结束目标 |
+| 进度 | 实机前进累计 12 s 未取得 0.10 m 沿轨迹进展时结束目标。航向对准单独检查 12 s 内是否转过 0.05 rad，独立转向使用自身规则 |
+| 定位跳变 | 相邻不同时间戳之间，位移上限为 `0.35 m + 2 × max_vxy × Δt`，偏航变化上限为 `0.35 rad + 2 × max_vyaw × Δt`。缓慢累积的漂移可能低于此阈值 |
 | 到达条件 | 末段水平误差小于 0.30 m，默认还要求高度误差小于 0.30 m，持续 0.4 s |
 | 轨迹校验 | 初始轨迹起点与机身的水平和高度偏差各小于 0.30 m。滚动重规划时起点超限只告警。样条终点与规划目标的水平和高度偏差分别小于 0.15 m 和 0.08 m。端点校验不能证明整条曲线无碰撞或均在已观测区域内 |
 | XYZ 跟踪的 odom / cloud 数据年龄上限 | 1.0 s / 1.0 s，odom 超过 0.35 s 告警 |
-| 相对转向 | 地图和定位最长 0.35 s，SDK 状态最长 0.15 s，水平位移超过 0.10 m 中止 |
+| 相对转向 | 地图和定位最长 0.35 s，SDK 状态最长 0.15 s。SDK 或 LIO 各自相对转向起点的水平位移超过 0.10 m 即中止 |
 
 `max_goal_xy`、`max_goal_distance`、`max_trial_displacement` 默认均为 `0.0`，表示关闭固定上限。可分别设定水平总长、三维总长和起点位移上限。
 
@@ -239,6 +245,6 @@ rostopic hz /LIO/odom_vehicle
 
 ## 源码与许可证
 
-本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。发布前在 Mac 通过 167 项 Python 离线测试，以及 C++ 水平速度、航向切换和转向空间测试。
+本包保留个人配置与控制适配，源码清单见 `SOURCE_MANIFEST.json`。原始数据、构建产物和共享驱动/SDK 不包含在仓库中。此基线通过 186 项 Python 离线测试和 C++ 水平速度、航向切换、转向空间测试。Go2-1 在隔离 ROS 环境中通过合成输入的地图更新与预览时延测试。
 
 SCAN 来自 [wuyi2121/SCAN-Planner](https://github.com/wuyi2121/SCAN-Planner)（Han Zheng、Zhe Chen、Yiwen Fu、Ming Yang、Tong Qin），遵循 [Apache-2.0](SCAN-Planner/LICENSE)。LIO 来自 [xiaofan4122/Elevator-LIO](https://github.com/xiaofan4122/Elevator-LIO)，保留 [GPL 许可证](elevator_lio_ws/src/Elevator-LIO/LICENSE)、[作者引用信息](elevator_lio_ws/src/Elevator-LIO/CITATION.cff) 和 [第三方声明](elevator_lio_ws/src/Elevator-LIO/include/ikd_tree/THIRD_PARTY_NOTICE.txt)。Go2 模型来自 [unitreerobotics/go2_urdf](https://github.com/unitreerobotics/go2_urdf)。

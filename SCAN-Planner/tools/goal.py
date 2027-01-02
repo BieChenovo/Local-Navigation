@@ -82,6 +82,24 @@ def topic_for(points):
 
 
 def feedback_text(event):
+    if event['event'] == 'tracking_failure':
+        label = {'bounds': '超出实验区域', 'radius': '超出指定起点半径',
+                 'odom_jump': '定位跳变或采集时间异常', 'off_path': '持续偏离轨迹',
+                 'no_progress': '长时间没有路径进展', 'invalid_curve': '跟踪曲线无效'}[event['kind']]
+        if event['kind'] == 'no_progress' and event.get('tracking', {}).get('progress_mode') == 'heading':
+            label = '对准航向时长时间没有转动进展'
+        recoverable = (event['kind'] in ('off_path', 'no_progress')
+                       and event.get('recoverable', True) is True
+                       and event['release_confirmed'] is not False)
+        if recoverable:
+            line = f"[WARN] 本次目标未完成，{label}。{event['reason']}"
+        else:
+            line = f"[ERROR] 本次导航中止，{label}。{event['reason']}"
+        if event['release_confirmed'] is True:
+            line += " SDK 已确认停止并恢复遥控。"
+        elif event['release_confirmed'] is False:
+            line += " 停止或遥控恢复未确认，请立即人工接管。"
+        return line
     xy, z = event['xy_m'], event['z_m']
     if not all(math.isfinite(v) and v >= 0 for v in (xy, z)):
         raise ValueError("invalid offsets")
@@ -181,13 +199,13 @@ class Terminal:
         except (KeyError, TypeError, ValueError, OverflowError):
             return
         print(line, flush=True)
-        if event['event'] == 'arrival':
+        if event['event'] in ('arrival', 'tracking_failure'):
             self.result_received.set()
 
     def wait_idle(self, initial=False):
         deadline = time.monotonic() + (5 if initial else 120)
         tracking = False
-        while not self.ros.is_shutdown() and time.monotonic() < deadline:
+        while not self.ros.is_shutdown() and (deadline is None or time.monotonic() < deadline):
             try:
                 phase = self.states.get(timeout=.25)
             except queue.Empty:
@@ -196,6 +214,10 @@ class Terminal:
                 continue
             if phase == "tracking":
                 tracking = True
+                # Keep listening even for long multi-segment missions.
+                deadline = None
+            elif phase == "releasing":
+                deadline = time.monotonic() + 120
             # Status and feedback use independent ROS connections. Allow a
             # late result to print before drawing the next input prompt.
             if phase == "waiting" and tracking and not self.result_received.wait(.5):
@@ -204,6 +226,8 @@ class Terminal:
             if phase == "waiting":
                 return
             if phase == "stopped":
+                if tracking:
+                    self.result_received.wait(.5)
                 break
             if initial:
                 raise RuntimeError("已有任务，请待执行器回到 waiting 再打开输入端。")

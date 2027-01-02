@@ -9,11 +9,75 @@ import unittest
 
 spec=importlib.util.spec_from_file_location("executor",str(Path(__file__).resolve().parents[1]/"src/planner/plan_manage/scripts/go2_navigation_executor.py"))
 executor=importlib.util.module_from_spec(spec);spec.loader.exec_module(executor)
-
-def sample(t,cmd=(0.,0.,1.),x=0.,yaw=0.):
-    return dict(time=t,cmd=list(cmd),odom=[x,0,0],sdk_position=[x,0,0],odom_yaw=yaw,sdk_yaw=yaw)
+from tracking_monitor import DEFAULTS, Track, TrackingMonitor, TrackingViolation, settings
 
 class ExecutorTests(unittest.TestCase):
+    def test_monitor_launch_defaults_match_runtime(self):
+        root = Path(__file__).resolve().parents[1]
+        launch = ElementTree.parse(root / 'tools/go2_navigation.launch')
+        node = launch.find("node[@name='go2_navigation_executor']")
+        for key, expected in dict(DEFAULTS, trial_bounds_xy='off').items():
+            default = launch.find("arg[@name='%s']" % key).get('default')
+            self.assertEqual(default if key == 'trial_bounds_xy' else float(default), expected)
+            self.assertEqual(node.find("param[@name='%s']" % key).get('value'), '$(arg %s)' % key)
+
+    def test_curved_detour_tracks_spline_not_goal_chord(self):
+        # Leave the straight start-goal line by 2 m. Six knot samples per
+        # span must track both curved corners without treating them as stalls.
+        pts = [(0.,0.,0.)]*3 + [(0.,2.,0.), (2.,2.,0.), (4.,2.,0.)] + [(4.,0.,0.)]*3
+        knots = list(range(-3,len(pts)+1))
+        samples = executor.sample_spline(pts,knots,3,count=201)['samples']
+        watch = self.monitor()
+        watch.accept(.1,2,Track(pts,knots,3))
+        for i,p in enumerate(samples):
+            t = (i+1)*.1
+            watch.observe(t,t,p,0.,p,False)
+            self.assertLess(watch.latest['error_xy_m'],.015)
+        self.assertGreater(watch.latest['progress_m'],6.)
+
+    def test_bounds_check_real_curve_between_samples_not_control_points(self):
+        # y(t)=1-(t-.25)^2. Its maximum occurs between the six subintervals.
+        points = [(x, 1-(x-.25)**2+1/3, 0.) for x in (-1.,0.,1.,2.)]
+        knots = list(range(-3,5))
+        with self.assertRaisesRegex(TrackingViolation, 'planned body curve'):
+            Track(points, knots, 3, (0.,1.,0.,.999))
+        curve = Track(points, knots, 3, (0.,1.,0.,1.))
+        self.assertAlmostEqual(curve.project((0.,1-.25**2,50.))[0], 0.)
+
+    def monitor(self):
+        watch = TrackingMonitor(settings(lambda _,d:d), (1.,1.), None, True)
+        watch.accept(0., 1, Track([(x,0.,0.) for x in (-1.,0.,1.,2.)],list(range(-3,5)),3))
+        return watch
+
+    def test_projection_uses_acquisition_time_and_ignores_repeated_frames(self):
+        watch = self.monitor()
+        watch.observe(.1,0.,(0.,0.,0.),0.,(10.,0.,0.), False)
+        watch.accept(.3, 2, Track([(x,1.,0.) for x in (-1.,0.,1.,2.)],list(range(-3,5)),3))
+        watch.observe(.4,.2,(.2,0.,0.),0.,(10.,0.,0.),False)
+        self.assertEqual(watch.latest['traj_id'],1)
+        watch.observe(.5,.3,(.2,0.,0.),0.,(10.,0.,0.),False)
+        self.assertEqual(watch.latest['traj_id'],2)
+        watch.observe(.6,.3,(.2,0.,0.),0.,(10.,0.,0.),False)
+        self.assertAlmostEqual(watch.latest['progress_m'],.2)
+        self.assertEqual(watch.latest['off_path_s'],0.)
+        watch.accept(.65, 3, Track([(x,0.,0.) for x in (-1.,0.,1.,2.)],list(range(-3,5)),3))
+        watch.observe(.8,.7,(.2,0.,0.),0.,(10.,0.,0.),False)
+        self.assertEqual(watch.latest['off_path_s'],0.)
+
+    def test_rotation_pause_yaw_wrap_and_source_time_jump(self):
+        watch = self.monitor()
+        p = (0.,0.,0.)
+        for i in range(80):
+            watch.observe(i*.1,i*.1,p,3.13 if i%2 else -3.13,p,True)
+        self.assertEqual(watch.latest['no_progress_s'],0.)
+        with self.assertRaisesRegex(TrackingViolation,'odometry jump'):
+            watch.observe(8.,8.,p,0.,p,False)
+        for stamp in (.8, 1.):
+            watch = self.monitor()
+            watch.observe(1.,1.,p,0.,p,False)
+            with self.assertRaisesRegex(TrackingViolation,'timestamp'):
+                watch.observe(1.1,stamp,(.1,0.,0.),0.,p,False)
+
     def test_executor_name_matches_launch_and_planner_publisher_filter(self):
         root = Path(__file__).resolve().parents[1]
         node = ElementTree.parse(root / 'tools/go2_navigation.launch').find(
@@ -278,20 +342,72 @@ class ExecutorTests(unittest.TestCase):
         for cmd,caps in [((math.nan,0,0),(.75,.8)),((0,0,0),(0,.8)),((0,0,0),(math.inf,.8)),
                          ((0,0,0),(.75,-.1)), ((0,0,0),(.5,.4,.8)), ((1.6e308,1.6e308,0),(.75,.8))]:
             with self.assertRaises(ValueError): executor.limited(cmd,caps)
-    def test_stalled_turn_and_translation(self):
-        self.assertIn('rotation stalled',executor.motion_error([sample(0),sample(4)]))
-        self.assertIn('translation stalled',executor.motion_error([sample(0,(.3,0,0)),sample(4,(.3,0,0))]))
-    def test_actual_movement_and_yaw_wrap(self):
-        self.assertIsNone(executor.motion_error([sample(0,(.3,0,0)),sample(4,(.3,0,0),x=.1)]))
-        self.assertIsNone(executor.motion_error([sample(0,yaw=3.13),sample(4,yaw=-3.1)]))
-        self.assertIn('rotation stalled',executor.motion_error([sample(0,yaw=3.14),sample(4,yaw=-3.14)]))
-    def test_short_window_idle_and_command_transition(self):
-        self.assertIsNone(executor.motion_error([sample(0),sample(3.9)]))
-        self.assertIsNone(executor.motion_error([sample(0,(0,0,0)),sample(4,(0,0,0))]))
-        self.assertIsNone(executor.motion_error([sample(0,(.3,0,0)),sample(4,(0,0,1))]))
-    def test_one_sensor_progress_avoids_false_stall(self):
-        a,b=sample(0),sample(4);b['sdk_yaw']=.1
-        self.assertIsNone(executor.motion_error([a,b]))
+    def test_deviation_is_from_curve_and_must_persist(self):
+        watch = self.monitor()
+        def observe(t, y):
+            watch.observe(t,t,(0.,y,0.),0.,(0.,0.,0.),False)
+        observe(0.,.75)
+        observe(2.,.75)
+        observe(2.1,.76)
+        observe(2.5,.74)  # A temporary excursion does not trip the next window.
+        observe(2.6,.76)
+        observe(3.,.76)
+        with self.assertRaises(TrackingViolation) as err:
+            observe(3.1,.76)
+        self.assertEqual(err.exception.kind,'off_path')
+        self.assertTrue(err.exception.recoverable)
+
+    def test_slow_horizontal_progress_up_stairs(self):
+        watch = self.monitor()
+        for i in range(601):  # 1 cm/s in XY, a step up every 10 s
+            p = (i*.001,0.,(i//100)*.15)
+            watch.observe(i*.1,i*.1,p,0.,p,False)
+        self.assertAlmostEqual(watch.latest['progress_m'],.60)
+
+    def test_heading_pause_tracks_real_yaw_and_preserves_xy_timer(self):
+        watch = self.monitor()
+        p = (0.,0.,0.)
+        for i in range(51):
+            watch.observe(i*.1,i*.1,p,0.,p,False)
+        for i in range(1,161):
+            yaw = math.atan2(math.sin(3.+i*.01),math.cos(3.+i*.01))
+            watch.observe(5+i*.1,5+i*.1,p,0.,p,True,heading_yaw=yaw)
+        self.assertAlmostEqual(watch.latest['no_progress_s'],5.)
+        self.assertGreater(watch.latest['heading_progress_rad'],1.5)
+        for i in range(1,21):
+            watch.observe(21+i*.1,21+i*.1,p,0.,p,False)
+        self.assertAlmostEqual(watch.latest['no_progress_s'],7.)
+
+    def test_frozen_yaw_wrap_jitter_cannot_keep_task_alive(self):
+        watch = self.monitor()
+        p = (0.,0.,0.)
+        with self.assertRaisesRegex(TrackingViolation, 'no heading progress') as err:
+            for i in range(130):
+                watch.observe(i*.1,i*.1,p,0.,p,True,heading_yaw=3.14 if i%2 else -3.14)
+        self.assertTrue(err.exception.recoverable)
+        self.assertEqual(watch.latest['heading_progress_rad'],0.)
+        self.assertAlmostEqual(watch.latest['no_heading_progress_s'],12.)
+
+    def test_jump_limits_use_source_dt_and_norm(self):
+        for point, yaw, jump in [((.54,0.,0.),.54,False), ((.40,0.,.40),0.,True),
+                                 ((0.,0.,0.),.56,True)]:
+            w = self.monitor()
+            w.observe(1.,1.,(0.,0.,0.),0.,point,False)
+            if jump:
+                with self.assertRaises(TrackingViolation) as err:
+                    w.observe(1.5,1.1,point,yaw,point,False)
+                self.assertEqual(err.exception.kind,'odom_jump')
+                self.assertFalse(err.exception.recoverable)
+            else:
+                w.observe(1.5,1.1,point,yaw,point,False)
+
+    def test_trace_tail_records_dropped_count(self):
+        tail = executor.TraceTail(3)
+        for i in range(8):
+            tail.append(i)
+        self.assertEqual(list(tail),[5,6,7])
+        self.assertEqual(tail.dropped,5)
+
     def test_recent_arrival_does_not_hide_old_measurement(self):
         self.assertIsNone(executor.feedback_error(20,[('odometry',20,.4)],0,[0]*5,.3,[0]*3))
         self.assertIn('acquisition age',executor.measurement_error(200,[('odometry',80,.35)]))

@@ -170,8 +170,18 @@ void GridMap::initMap(ros::NodeHandle &nh)
   occ_timer_ = node_.createTimer(ros::Duration(0.05), &GridMap::updateOccupancyCallback, this);
   vis_timer_ = node_.createTimer(ros::Duration(0.05), &GridMap::visCallback, this);
 
-  map_pub_ = node_.advertise<sensor_msgs::PointCloud2>("/grid_map/occupancy", 10);
-  map_inf_pub_ = node_.advertise<sensor_msgs::PointCloud2>("/grid_map/occupancy_inflate", 10);
+  // Only the two display clouds traverse the whole grid. Keep them off the
+  // 20 Hz TF/marker schedule on Go2 without throttling fusion or safety checks.
+  double display_hz;
+  node_.param("grid_map/display_cloud_hz", display_hz, 20.0);
+  if (!std::isfinite(display_hz) || display_hz <= 0.0 || display_hz > 20.0)
+    throw std::runtime_error("grid_map/display_cloud_hz must be in (0, 20]");
+  map_pub_ = node_.advertise<sensor_msgs::PointCloud2>("/grid_map/occupancy", 1);
+  map_inf_pub_ = node_.advertise<sensor_msgs::PointCloud2>("/grid_map/occupancy_inflate", 1);
+  grid_display_timer_ = node_.createTimer(ros::Duration(1.0 / display_hz), [this](const ros::TimerEvent &) {
+    publishMap();
+    publishMapInflate(true);
+  });
   sliding_map_bbox_pub_ = node_.advertise<visualization_msgs::Marker>("/grid_map/sliding_map_bbox", 10);
 
   unknown_pub_ = node_.advertise<sensor_msgs::PointCloud2>("/grid_map/unknown", 10);
@@ -747,9 +757,6 @@ Eigen::Vector3d GridMap::closetPointInMap(const Eigen::Vector3d &pt, const Eigen
 
 void GridMap::visCallback(const ros::TimerEvent & /*event*/)
 {
-
-  publishMap();
-  publishMapInflate(true);
   publishSlidingMapFrame();
   publishSlidingMapBBox();
   publishDepthCloud();
@@ -957,88 +964,70 @@ void GridMap::cloudCallback(const sensor_msgs::PointCloud2ConstPtr &img)
   md_.occ_need_update_ = true;
 }
 
-void GridMap::publishMap()
+template <typename Occupied>
+void GridMap::publishGridCloud(const ros::Publisher &publisher, Occupied occupied)
 {
-
-  if (map_pub_.getNumSubscribers() <= 0)
+  if (publisher.getNumSubscribers() == 0)
     return;
 
-  pcl::PointXYZ pt;
+  const auto &lo = mp_.map_bound_min_idx_;
+  const auto &hi = mp_.map_bound_max_idx_;
+  int last_z = hi.z();
+  if (md_.has_ray_pose_)
+  {
+    const double ceiling = md_.ray_pos_.z() + mp_.vis_height_;
+    while (last_z >= lo.z() && (last_z + 0.5) * mp_.resolution_ > ceiling)
+      --last_z;
+  }
+
+  // A global Z column wraps at most once in the sliding ring buffer.
+  // Visit its contiguous spans in world order, without modulo per voxel.
+  const int first = getLocalIndex(lo.z(), 2);
+  const int split = lo.z() + (mp_.map_voxel_num_.z() - first);
   pcl::PointCloud<pcl::PointXYZ> cloud;
-
-  Eigen::Vector3i min_cut = mp_.map_bound_min_idx_;
-  Eigen::Vector3i max_cut = mp_.map_bound_max_idx_;
-
-  for (int x = min_cut(0); x <= max_cut(0); ++x)
-    for (int y = min_cut(1); y <= max_cut(1); ++y)
-      for (int z = min_cut(2); z <= max_cut(2); ++z)
-      {
-        if (md_.occupancy_buffer_[toAddress(x, y, z)] < mp_.min_occupancy_log_)
-          continue;
-
-        Eigen::Vector3d pos;
-        indexToPos(Eigen::Vector3i(x, y, z), pos);
-        if (md_.has_ray_pose_ && pos(2) > md_.ray_pos_(2) + mp_.vis_height_)
-          continue;
-        pt.x = pos(0);
-        pt.y = pos(1);
-        pt.z = pos(2);
-        cloud.push_back(pt);
-      }
+  for (int x = lo.x(); x <= hi.x(); ++x)
+  {
+    const int local_x = getLocalIndex(x, 0);
+    for (int y = lo.y(); y <= hi.y(); ++y)
+    {
+      const int base = toAddressLocal(local_x, getLocalIndex(y, 1), 0);
+      auto append = [&](int begin, int end, int address) {
+        for (int z = begin; z < end; ++z, ++address)
+        {
+          if (!occupied(address))
+            continue;
+          Eigen::Vector3d pos;
+          indexToPos(Eigen::Vector3i(x, y, z), pos);
+          cloud.push_back(pcl::PointXYZ(pos.x(), pos.y(), pos.z()));
+        }
+      };
+      append(lo.z(), std::min(split, last_z + 1), base + first);
+      append(split, last_z + 1, base);
+    }
+  }
 
   cloud.width = cloud.points.size();
   cloud.height = 1;
   cloud.is_dense = true;
   cloud.header.frame_id = mp_.frame_id_;
   sensor_msgs::PointCloud2 cloud_msg;
-
   pcl::toROSMsg(cloud, cloud_msg);
   cloud_msg.header.stamp = ros::Time::now();
-  map_pub_.publish(cloud_msg);
+  publisher.publish(cloud_msg);
 }
 
-void GridMap::publishMapInflate(bool all_info)
+void GridMap::publishMap()
 {
+  publishGridCloud(map_pub_, [this](int i) {
+    return md_.occupancy_buffer_[i] >= mp_.min_occupancy_log_;
+  });
+}
 
-  if (map_inf_pub_.getNumSubscribers() <= 0)
-    return;
-
-  pcl::PointXYZ pt;
-  pcl::PointCloud<pcl::PointXYZ> cloud;
-
-  Eigen::Vector3i min_cut = mp_.map_bound_min_idx_;
-  Eigen::Vector3i max_cut = mp_.map_bound_max_idx_;
-
-  const std::vector<char> &inflate_buffer = md_.occupancy_buffer_inflate_;
-  for (int x = min_cut(0); x <= max_cut(0); ++x)
-    for (int y = min_cut(1); y <= max_cut(1); ++y)
-      for (int z = min_cut(2); z <= max_cut(2); ++z)
-      {
-        if (inflate_buffer[toAddress(x, y, z)] == 0)
-          continue;
-
-        Eigen::Vector3d pos;
-        indexToPos(Eigen::Vector3i(x, y, z), pos);
-        if (md_.has_ray_pose_ && pos(2) > md_.ray_pos_(2) + mp_.vis_height_)
-          continue;
-
-        pt.x = pos(0);
-        pt.y = pos(1);
-        pt.z = pos(2);
-        cloud.push_back(pt);
-      }
-
-  cloud.width = cloud.points.size();
-  cloud.height = 1;
-  cloud.is_dense = true;
-  cloud.header.frame_id = mp_.frame_id_;
-  sensor_msgs::PointCloud2 cloud_msg;
-
-  pcl::toROSMsg(cloud, cloud_msg);
-  cloud_msg.header.stamp = ros::Time::now();
-  map_inf_pub_.publish(cloud_msg);
-
-  // ROS_INFO("pub map");
+void GridMap::publishMapInflate(bool /*all_info*/)
+{
+  publishGridCloud(map_inf_pub_, [this](int i) {
+    return md_.occupancy_buffer_inflate_[i] != 0;
+  });
 }
 
 void GridMap::publishSlidingMapFrame()

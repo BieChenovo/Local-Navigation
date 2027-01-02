@@ -30,6 +30,8 @@
     <arg name="max_vel" value="$(arg max_vel)"/>
   </include>
   <param name="/scan_planner_node/grid_map/vis_height" value="$(arg vis_height)" type="double"/>
+  <!-- Display clouds only. LiDAR fusion and turn clearance retain their own cadence. -->
+  <param name="/scan_planner_node/grid_map/display_cloud_hz" value="2.0" type="double"/>
   <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_translation">[0.221808, 0.046105, 0.102486]</rosparam>
   <rosparam param="/scan_planner_node/grid_map/lidar_extrinsic_rotation">[0.021430, -0.999750, -0.006150, 0.999710, 0.021440, -0.011010, 0.011140, -0.005910, 0.999920]</rosparam>
   <include if="$(arg rviz)" file="$(find scan_planner)/launch/rviz.launch"/>

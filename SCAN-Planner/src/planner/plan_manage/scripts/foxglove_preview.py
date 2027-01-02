@@ -7,18 +7,36 @@ from sensor_msgs.msg import PointCloud2, PointField
 
 class Preview:
  def __init__(self, source, target):
+  self.source=source
+  self.sub=None
+  self.generation=0
   self.latest=None
   self.lock=threading.Lock()
   self.pub=rospy.Publisher(target,PointCloud2,queue_size=1)
-  self.sub=rospy.Subscriber(source,PointCloud2,self.receive,queue_size=1,buff_size=16000000)
   self.timer=rospy.Timer(rospy.Duration(1.0),self.tick)
- def receive(self,msg):
-  with self.lock:self.latest=msg
+ def receive(self,msg,generation):
+  with self.lock:
+   if generation==self.generation:
+    self.latest=msg
  def tick(self,event):
+  # A standing subscription makes SCAN build a full grid even with no viewer.
+  # Only this timer changes subscriptions. Never unregister under the callback lock.
+  if not self.pub.get_num_connections():
+   if self.sub is not None:
+    with self.lock:
+     self.generation+=1
+     self.latest=None
+    self.sub.unregister()
+    self.sub=None
+   return
+  if self.sub is None:
+   self.sub=rospy.Subscriber(self.source,PointCloud2,self.receive,
+                             callback_args=self.generation,queue_size=1,buff_size=16000000)
+   return
   with self.lock:
    msg=self.latest
    self.latest=None
-  if msg is None or not self.pub.get_num_connections():return
+  if msg is None:return
   try:
    fields={f.name:f for f in msg.fields}
    if any(fields[k].datatype!=PointField.FLOAT32 for k in ('x','y','z')):raise ValueError('Expected float32 xyz')

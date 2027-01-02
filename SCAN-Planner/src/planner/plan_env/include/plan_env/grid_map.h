@@ -220,6 +220,8 @@ private:
   // update occupancy by raycasting
   void updateOccupancyCallback(const ros::TimerEvent& /*event*/);
   void visCallback(const ros::TimerEvent& /*event*/);
+  template <typename Occupied>
+  void publishGridCloud(const ros::Publisher& publisher, Occupied occupied);
 
   // main update process
   void projectDepthImage();
@@ -270,7 +272,7 @@ private:
   ros::Publisher map_pub_, map_inf_pub_, sliding_map_bbox_pub_;
   ros::Publisher unknown_pub_;
   ros::Publisher depth_cloud_pub_, extrinsic_pose_pub_;
-  ros::Timer occ_timer_, vis_timer_;
+  ros::Timer occ_timer_, vis_timer_, grid_display_timer_;
 
   //
   uniform_real_distribution<double> rand_noise_;

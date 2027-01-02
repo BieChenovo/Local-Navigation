@@ -27,6 +27,11 @@ def point(x=0., y=0., z=0.):
     return NS(x=x, y=y, z=z)
 
 
+def ramp(t, start, end, distance=1.):
+    """Move continuously between fixture events rather than teleporting in one tick."""
+    return distance * min(1., max(0., (t-start)/(end-start)))
+
+
 class Message:
     def __init__(self):
         self.header = NS(stamp=Stamp(0), frame_id='world')
@@ -287,7 +292,7 @@ class RecoveryTests(unittest.TestCase):
     def test_success_releases_then_waits_for_next_goal_in_same_process(self):
         for motion in (True, False):
             h = Harness(end=3., motion=motion, plans=False,
-                        body_x=lambda t: 0. if t < .5 else (1. if t < 1.9 else 2.))
+                        body_x=lambda t: ramp(t,.34,.75)+ramp(t,1.7,2.2))
             h.at(.1, lambda: h.goal(1., z=-.4))
             h.at(.2, lambda: h.segment(0., 1., True))
             if motion:
@@ -336,24 +341,26 @@ class RecoveryTests(unittest.TestCase):
             h.at(.4+2*x, lambda x=x: h.segment(x, min(x+3.5,16.), x==14, duration=8.))
         h.run()
         self.assertEqual(h.trace['reason'], 'goal reached in XYZ')
-        self.assertEqual(h.trace['displacement_limit'], 17.)
+        self.assertIsNone(h.trace['displacement_limit'])
         self.assertEqual(h.trace['goal']['intermediate_waypoints'], 0)
         self.assertEqual(len(h.trace['accepted_curves']), 8)
         self.assertEqual(len(h.outputs['/initial_path']), 2)
         for _, path in h.outputs['/initial_path']:
             self.assertEqual([p.pose.position.x for p in path.poses], [0., 16.])
 
-    def test_timeout_counts_from_tracking_once_across_rolling_segments(self):
-        h = Harness(end=66., motion=False, plans=False, body_x=lambda t: max(0., (t-3.)*.5))
-        h.at(.1, lambda: h.goal(50., z=-.4))
-        h.at(30., lambda: h.goal(50., z=-.4))  # Same goal cannot renew the clock.
-        for x in range(0, 30, 2):
-            h.at(3.+2*x, lambda x=x: h.segment(x, x+3.5, False, duration=8.))
+    def test_rolling_mission_reaches_goal_after_more_than_sixty_seconds(self):
+        h = Harness(end=66., plans=False, body_x=lambda t: ramp(t,.4,64.4,32.))
+        h.at(.1, lambda: h.goal(32., z=-.4))
+        h.at(.2, lambda: h.segment(0., 3.5, False))
+        h.at(30., lambda: h.goal(32., z=-.4))
+        for x in range(0, 32, 2):
+            h.at(.4+2*x, lambda x=x: h.segment(x, min(x+3.5,32.), x==30, duration=8.))
         h.run()
-        self.assertIn('mission tracking timeout', h.shutdown_reason)
-        self.assertAlmostEqual(h.now, 63., delta=.03)
-        self.assertEqual(len(h.trace['accepted_curves']), 15)
-        self.assertEqual(len(h.outputs['/initial_path']), 1)
+        self.assertEqual(h.trace['arrival_result'],'reached')
+        self.assertGreater(h.trace['samples'][-1]['time'],60.)
+        self.assertEqual(len(h.trace['accepted_curves']), 16)
+        self.assertEqual(len(h.outputs['/initial_path']), 2)
+        self.assertFalse(any(h.trace['trace_dropped'].values()))
 
     def test_long_waypoint_route_keeps_all_supplied_points(self):
         h = Harness(end=.6, motion=False, plans=False)
@@ -364,7 +371,8 @@ class RecoveryTests(unittest.TestCase):
         path = h.outputs['/initial_path'][0][1]
         self.assertEqual([executor.coordinates(p.pose.position) for p in path.poses],
                          [(0.,0.,-.4)] + route)
-        self.assertGreater(h.trace['displacement_limit'], 23.)
+        self.assertGreater(h.trace['goal']['distance_m'], 22.)
+        self.assertIsNone(h.trace['displacement_limit'])
         self.assertEqual(len(h.trace['accepted_curves']), 1)
 
     def test_route_preserves_ground_waypoints_and_checks_final_only_on_last_segment(self):
@@ -406,14 +414,14 @@ class RecoveryTests(unittest.TestCase):
     def test_occupied_goal_tracks_fallback_but_preserves_original_route(self):
         for motion in (False, True):
             with self.subTest(motion=motion):
-                h = Harness(end=2., plans=False, motion=motion,
-                            body_x=lambda t: 0. if t < .6 else (2. if t < 1. else 4.5))
+                h = Harness(end=6., plans=False, motion=motion,
+                            body_x=lambda t: ramp(t,.4,4.9,4.5))
                 h.at(.1, lambda: h.waypoints([(2., 0., -.4), (5., 0., -.4)]))
                 # Simulate a new map snapshot after control acquisition.
                 if motion:
                     h.at(.2, lambda: h.segment(0., 2., False, final=point(4.7), backtrack=.30))
                 h.at(.3, lambda: h.segment(0., 2., False, final=point(4.5), backtrack=.50))
-                h.at(.7, lambda: h.segment(2., 4.5, True, final=point(4.5), backtrack=.50))
+                h.at(2.4, lambda: h.segment(2., 4.5, True, final=point(4.5), backtrack=.50))
                 h.run()
                 self.assertEqual(h.trace['reason'], 'occupied goal fallback reached in XYZ')
                 self.assertEqual(h.trace['goal']['target_body'], [5., 0., 0.])
@@ -511,7 +519,7 @@ class RecoveryTests(unittest.TestCase):
     def test_fresh_goal_after_plan_rejection_ignores_old_reply(self):
         for motion in (False, True):
             with self.subTest(motion=motion):
-                h = Harness(end=2., motion=motion, plans=False, body_x=lambda t: float(t >= .9))
+                h = Harness(end=2., motion=motion, plans=False, body_x=lambda t: ramp(t,.75,1.4))
                 h.at(.1, lambda: h.goal(1., z=-.4))
                 h.at(.2, lambda: h.segment(0., .7, True, final=point(.7)))
                 h.at(.4, lambda: h.goal(1., z=-.4))  # Same XYZ, fresh stamp.
@@ -598,7 +606,7 @@ class RecoveryTests(unittest.TestCase):
         for motion in (False, True):
             with self.subTest(motion=motion):
                 h = Harness(end=.8, plans=False, motion=motion,
-                            body_z=lambda t: 0. if t < .4 else -.4106)
+                            body_z=lambda t: ramp(t,.32,.48,-.4106))
                 h.at(.1, lambda: h.goal(9., z=-.4))
                 h.at(.2, lambda: h.segment(0., 3.5, False))
                 if motion:
@@ -679,7 +687,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn(('SwitchJoystick',(True,)),h.sdk_calls)
 
     def test_latched_goal_does_not_restart_after_success(self):
-        h = Harness(end=2.,plans=False,motion=False,body_x=lambda t: 0. if t<.5 or t>1.2 else 1.)
+        h = Harness(end=2.,plans=False,motion=False,body_x=lambda t: ramp(t,.24,.76)-ramp(t,1.2,1.7))
         h.at(.1,lambda:h.goal(1.,z=-.4))
         h.at(.2,lambda:h.segment(0.,1.,True))
         h.at(1.4,lambda:h.goal(1.,stamp_age=1.3,z=-.4))
@@ -688,7 +696,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(h.trace['reason'],'goal reached in XYZ')
 
     def test_stop_when_waiting_after_first_success_never_starts_second(self):
-        h = Harness(end=2.,plans=False,body_x=lambda t: 0. if t<.5 else 1.)
+        h = Harness(end=2.,plans=False,body_x=lambda t: ramp(t,.32,.85))
         h.at(.1,lambda:h.goal(1.,z=-.4))
         h.at(.2,lambda:h.segment(0.,1.,True))
         h.at(.3,lambda:h.segment(0.,1.,True))
@@ -703,7 +711,7 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(motion=motion):
                 h = Harness(end=2., motion=motion,
                             curve_points=[point(x=x) for x in (-1., 0., 1., 2.)],
-                            body_x=lambda t: 0. if t < 1. else .75,
+                            body_x=lambda t: ramp(t,.25,1.,.75),
                             body_z=lambda t: -.04 if t < 1. else -.22)
                 h.at(.1, lambda: h.goal(z=-.4))
                 h.run()
@@ -720,7 +728,7 @@ class RecoveryTests(unittest.TestCase):
             with self.subTest(motion=motion):
                 h = Harness(end=2., motion=motion, params_override={'~check_goal_height': False},
                             curve_points=[point(x=x) for x in (-1., 0., 1., 2.)],
-                            body_x=lambda t: 0. if t < 1. else .96,
+                            body_x=lambda t: ramp(t,.25,1.,.96),
                             body_z=lambda t: -.04 if t < 1.1 else -.31)
                 h.at(.1, lambda: h.goal(z=-.4))
                 h.run()
@@ -737,7 +745,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_default_xyz_miss_reports_failure_and_returns_to_waiting(self):
         h = Harness(end=2., curve_points=[point(x=x) for x in (-1., 0., 1., 2.)],
-                    body_x=lambda t: 0. if t < 1. else .742,
+                    body_x=lambda t: ramp(t,.25,1.,.742),
                     body_z=lambda t: -.04 if t < 1.1 else -.363)
         h.at(.1, lambda: h.goal(z=-.4))
         h.run()
@@ -770,7 +778,7 @@ class RecoveryTests(unittest.TestCase):
         for motion in (False, True):
             with self.subTest(motion=motion):
                 h = Harness(end=3., plans=False, motion=motion,
-                            body_x=lambda t: 0. if t < 2. else 2.)
+                            body_x=lambda t: ramp(t,1.65,2.5,2.))
                 h.at(.1, lambda: h.goal(1., z=-.4))
                 if motion:
                     h.at(.2, lambda: h.segment(0.,1.,True))
@@ -1237,13 +1245,25 @@ class RecoveryTests(unittest.TestCase):
                                                       max_trial_displacement=0.))
         self.assertEqual(h.trace['goal']['target_body'], [3., 0., .4])
 
-    def test_displacement_over_3_7m_still_aborts(self):
-        h = Harness(sdk_position=lambda t: [3.71 if t > .5 else 0.,0.,0.])
-        h.at(.1, h.goal)
-        h.run()
-        self.assert_auto_tracking(h)
-        self.assertIn('mission displacement exceeds 3.700 m', h.shutdown_reason)
-        self.assertIn(('StopMove', ()), h.sdk_calls)
+    def test_detour_beyond_old_radius_then_back_to_requested_goal(self):
+        # A single target 4.225 m away, SCAN routes to 7 m before returning.
+        # Keep the test independent of the planner's own choice of detour.
+        for motion in (True, False):
+            pos = lambda t: ramp(t,.4,7.4,7.) - ramp(t,7.4,10.4,2.775)
+            h = Harness(end=11., plans=False, motion=motion, body_x=pos,
+                        sdk_position=lambda t: [pos(t), 0., 0.])
+            h.at(.1, lambda: h.goal(4.225, z=-.4))
+            if motion:
+                h.at(.2, lambda: h.segment(0., 3.5, False, duration=4.))
+            h.at(.4, lambda: h.segment(0., 3.5, False, duration=4.))
+            h.at(3.4, lambda: h.segment(3., 6.5, False, duration=4.))
+            h.at(6.4, lambda: h.segment(6., 7., False))
+            h.at(7.4, lambda: h.segment(7., 4.225, True, duration=4.))
+            h.run()
+            self.assertEqual(h.trace['reason'], 'goal reached in XYZ')
+            self.assertIsNone(h.trace['displacement_limit'])
+            self.assertGreater(max(s['tracking']['radius_m'] for s in h.trace['samples']), 6.9)
+            self.assertGreater(h.trace['last_tracking']['progress_m'], 9.)
 
     def test_explicit_displacement_override_is_used(self):
         h = Harness(params_override={'~max_trial_displacement': 2.},
@@ -1252,6 +1272,123 @@ class RecoveryTests(unittest.TestCase):
         h.run()
         self.assertIn('mission displacement exceeds 2.000 m', h.shutdown_reason)
         self.assertIn(('StopMove', ()), h.sdk_calls)
+
+    def test_off_path_releases_and_only_rearms_on_confirmed_stop(self):
+        for restore in (0, 1):
+            h = Harness(end=2., curve_duration=4., body_x=lambda t: -ramp(t,.3,1.2,.9))
+            h.restore_result = restore
+            h.on_restore = lambda: h.goal(3., z=-.4)
+            h.at(.1, h.goal)
+            h.run()
+            self.assertEqual(h.trace['tracking_failure'], 'off_path')
+            self.assertGreaterEqual(h.trace['last_tracking']['off_path_s'], .5)
+            self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))), 1)
+            self.assertIn(('StopMove', ()), h.sdk_calls)
+            feedback = json.loads(h.outputs['/scan_navigation/feedback'][-1][1])
+            self.assertEqual(feedback['kind'], 'off_path')
+            self.assertEqual(feedback['release_confirmed'], not restore)
+            self.assertEqual(feedback['recoverable'], not restore)
+            states = [s for _,s in h.outputs['/scan_navigation/status']]
+            self.assertEqual(states[states.index('releasing')+1], 'stopped' if restore else 'waiting')
+
+    def test_rolling_replan_does_not_hide_sustained_error(self):
+        h = Harness(end=1.8, plans=False, body_x=lambda t: -ramp(t,.3,1.2,.9))
+        h.at(.1, lambda: h.goal(8., z=-.4))
+        for t in (.2,.3,.8,1.,1.1,1.2,1.3):
+            h.at(t, lambda: h.segment(0., 3., False))
+        h.run()
+        self.assertEqual(h.trace['tracking_failure'], 'off_path')
+        self.assertGreater(len(h.trace['accepted_curves']), 3)
+
+    def test_oscillation_does_not_count_as_progress_across_replans(self):
+        import math
+        h = Harness(end=14., plans=False, body_x=lambda t: .04*math.sin(t*5.))
+        h.at(.1, lambda: h.goal(9., z=-.4))
+        for t in (.2,.3,2.,4.,6.,8.,10.,12.):
+            h.at(t, lambda: h.segment(0., 3.5, False))
+        h.run()
+        self.assertEqual(h.trace['tracking_failure'], 'no_progress')
+        self.assertGreaterEqual(h.trace['last_tracking']['no_progress_s'], 12.)
+        self.assertTrue(h.trace['release_confirmed'])
+        self.assertTrue(json.loads(h.outputs['/scan_navigation/feedback'][-1][1])['recoverable'])
+
+    def test_zero_or_stationary_four_seconds_then_normal_progress(self):
+        for zero in (False, True):
+            h = Harness(end=11., curve_duration=15., body_x=lambda t: ramp(t,8.,9.,1.),
+                        body_z=lambda t: ramp(t,8.,9.,.4))
+            emit = h.emit
+            def output(topic, msg, caller='/scan_planner_node'):
+                if topic == '/scan_navigation/cmd_vel' and zero and h.now < 8.:
+                    msg.linear.x = 0.
+                emit(topic, msg, caller)
+            h.emit = output
+            h.at(.1, h.goal)
+            h.run()
+            self.assertEqual(h.trace['arrival_result'], 'reached')
+            self.assertGreater(max(s['tracking']['no_progress_s'] for s in h.trace['samples']),7.)
+
+    def test_stuck_alignment_warns_releases_and_accepts_a_new_goal(self):
+        h = Harness(end=16., curve_duration=3., body_x=lambda t: ramp(t,14.,15.,1.),
+                    body_z=lambda t: ramp(t,14.,15.,.4))
+        emit = h.emit
+        def output(topic, msg, caller='/scan_planner_node'):
+            if topic == '/scan_navigation/controller_frozen' and h.now < 13.:
+                msg.data = True
+            if topic == '/scan_navigation/cmd_vel' and h.now < 13.:
+                msg.linear.x, msg.angular.z = 0., .3
+            emit(topic, msg, caller)
+        h.emit = output
+        h.at(.1, h.goal)
+        h.at(13.5, h.goal)
+        h.run()
+        self.assertEqual(len(h.trials),2)
+        self.assertIn('no heading progress',h.trials[0]['reason'])
+        self.assertEqual(h.trials[0]['tracking_failure'],'no_progress')
+        self.assertTrue(h.trials[0]['release_confirmed'])
+        self.assertEqual(h.trials[1]['arrival_result'],'reached')
+        self.assertEqual(h.sdk_calls.count(('SwitchJoystick', (False,))),2)
+
+    def test_world_box_rejects_waypoint_and_candidate_before_switch(self):
+        for mode in ('waypoint', 'curve'):
+            h = Harness(end=.9, params_override={'~trial_bounds_xy':'-1,2,-.1,.1'},
+                        curve_points=[point(x=x, y=y) for x,y in zip((-1.,0.,1.,2.),(-5.,1.,1.,-5.))])
+            if mode == 'curve':
+                h.at(.1, lambda: h.goal(1., z=-.4))
+            else:
+                h.at(.1, lambda: h.waypoints([(1.,.2,-.4),(1.,0.,-.4)]))
+            h.run()
+            self.assert_waiting_without_motion(h)
+            self.assertIn('outside trial_bounds_xy', h.rejection['reason'])
+
+    def test_measured_world_boundary_stops_even_when_sdk_origin_differs(self):
+        h = Harness(end=1., params_override={'~trial_bounds_xy':'-.2,2,-1,1'},
+                    sdk_position=lambda t:[100.,-50.,.4], body_x=lambda t:-ramp(t,.3,.7,.3))
+        h.at(.1, h.goal)
+        h.run()
+        self.assertEqual(h.trace['tracking_failure'], 'bounds')
+        self.assertIn('measured body', h.shutdown_reason)
+        self.assertIn(('StopMove', ()), h.sdk_calls)
+
+    def test_lio_jump_cannot_trigger_arrival_or_automatic_rearm(self):
+        h = Harness(body_x=lambda t: float(t >= .5))
+        h.at(.1, h.goal)
+        h.run()
+        self.assertEqual(h.trace['tracking_failure'], 'odom_jump')
+        self.assertEqual(h.trace['last_tracking']['step_m'], 1.)
+        self.assertIsNone(h.trace['arrival_result'])
+        self.assertTrue(h.trace['release_confirmed'])
+        self.assertIn('odometry jump', h.shutdown_reason)
+        self.assertFalse(any(method=='Move' and any(args) for t,method,args in h.sdk_call_times if t >= .5))
+
+    def test_bad_monitor_configuration_fails_before_control(self):
+        for key, val in [('trial_bounds_xy','0,1,2'), ('trial_bounds_xy','0,1,2,1'),
+                         ('trial_bounds_xy','0,nan,1,2'), ('track_error_hold_s', 0.),
+                         ('progress_min_m', -1.), ('progress_min_yaw_rad', 4.),
+                         ('odom_jump_margin_m', float('inf'))]:
+            h = Harness(params_override={'~'+key:val})
+            with self.assertRaisesRegex(ValueError, key):
+                h.run()
+            self.assertIsNone(h.sdk_cache)
 
     def test_goal_distance_override_is_used(self):
         h = Harness(params_override={'~max_goal_xy': 2.})
