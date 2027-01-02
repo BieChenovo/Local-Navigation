@@ -4,7 +4,7 @@
 #include <stdexcept>
 #include <utility>
 
-namespace stair {
+namespace xyz {
 // Vector-valued B-spline. Columns store control points. The supplied knots
 // include the exterior knots and are never refitted or rescaled.
 class TimeSpline {
@@ -54,4 +54,4 @@ class TimeSpline {
     return TimeSpline(std::move(next),knots_.segment(1,knots_.size()-2),degree_-1);
   }
 };
-} // namespace stair
+} // namespace xyz

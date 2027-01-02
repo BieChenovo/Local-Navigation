@@ -1,15 +1,11 @@
-"""Single-layer Urban Stairs geometry. No class tags, colors or reference routes."""
+"""Support, clearance fields and A* over a known elevation grid."""
 
-import hashlib
 import heapq
-import json
 import math
-from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as nd
 
-ASSETS = Path(__file__).resolve().parents[1] / "stairs-benchmark/urban/assets"
 CELL = 0.025
 STEP = 0.20
 RADIUS = 0.25
@@ -25,68 +21,6 @@ class Rejected(Exception):
     """A plan or geometric check failed. Distinct from a runtime error."""
 
 
-def load_catalog(assets=ASSETS):
-    """Index all catalog entries in file order. IDs also name output folders."""
-    entries = {}
-    for row in json.loads((assets / "catalog.json").read_text()):
-        scene = row["id"]
-        if not scene or scene in (".", "..") or Path(scene).name != scene:
-            raise ValueError(f"invalid scene ID {scene!r}")
-        if scene in entries:
-            raise ValueError(f"duplicate scene ID {scene!r}")
-        entries[scene] = row
-    if not entries:
-        raise ValueError("empty Urban Stairs catalog")
-    return entries
-
-
-_CATALOG = load_catalog()
-SCENES = tuple(_CATALOG)
-
-
-def asset(scene, assets=ASSETS):
-    entries = _CATALOG if assets == ASSETS else load_catalog(assets)
-    if scene not in entries:
-        raise ValueError(f"unknown scene {scene!r}")
-    row = entries[scene]
-    path = assets / row["obj"]
-    if hashlib.sha256(path.read_bytes()).hexdigest() != row["sha256"]:
-        raise ValueError("OBJ checksum mismatch")
-    return row, path
-
-
-def raster(path):
-    """Upper envelope of all triangles, including sloping rail surfaces."""
-    verts, faces = [], []
-    for line in path.read_text().splitlines():
-        if line.startswith("v "):
-            verts.append(list(map(float, line.split()[1:])))
-        if line.startswith("f "):
-            faces.append([int(f.split("/")[0]) - 1 for f in line.split()[1:]])
-    v = np.asarray(verts)
-    lo = np.floor(v[:, :2].min(0) / CELL) - 4
-    shape = np.ceil(v[:, :2].max(0) / CELL - lo).astype(int) + 5
-    origin = (lo + 0.5) * CELL
-    v[:, :2] = (v[:, :2] - origin) / CELL
-    top = np.full(shape, -np.inf)
-    for a, b, c in v[np.asarray(faces)]:
-        u, w = b - a, c - a
-        det = u[0] * w[1] - u[1] * w[0]
-        if det <= 1e-10:
-            continue
-        i, j = np.ceil(np.minimum(np.minimum(a, b), c)[:2] - 1e-8).astype(int)
-        k, end_y = np.floor(np.maximum(np.maximum(a, b), c)[:2] + 1e-8).astype(int)
-        if i > k or j > end_y:
-            continue
-        dx = np.arange(i, k + 1)[:, None] - a[0]
-        dy = np.arange(j, end_y + 1)[None, :] - a[1]
-        p, q = (dx * w[1] - dy * w[0]) / det, (dy * u[0] - dx * u[1]) / det
-        inside = (p >= -1e-8) & (q >= -1e-8) & (p + q <= 1 + 1e-8)
-        part = top[i : k + 1, j : end_y + 1]
-        np.maximum(part, a[2] + p * u[2] + q * w[2], out=part, where=inside)
-    return origin, top
-
-
 def interp(field, indices):
     """Bilinear value and spatial gradient, field indexed as [x,y]."""
     ij = np.clip(indices, 0.0, np.subtract(field.shape, 1.000001))
@@ -100,27 +34,46 @@ def interp(field, indices):
 
 
 class Terrain:
-    def __init__(self, scene, assets=ASSETS):
-        self.meta, path = asset(scene, assets)
-        self.origin, self.raw = raster(path)
-        top = self.raw
+    """Known single-layer elevation grid in metres, indexed [x, y].
+
+    origin is the XY centre of cell (0, 0). Surface endpoints and heights
+    share the same frame. Missing support is represented by NaN or -inf.
+    """
+
+    def __init__(self, origin, elevation, start, goal, *, resolution=CELL):
+        if not math.isclose(resolution, CELL, rel_tol=1e-7):
+            raise ValueError(f"expected {CELL} m cells")
+        self.origin = np.array(origin, dtype=float)
+        self.start = np.array(start, dtype=float)
+        self.goal = np.array(goal, dtype=float)
+        for a, size in ((self.origin, 2), (self.start, 3), (self.goal, 3)):
+            if a.shape != (size,) or not np.isfinite(a).all():
+                raise ValueError(
+                    "expected a finite XY origin and XYZ surface endpoints"
+                )
+        top = self.raw = np.array(elevation, dtype=float)
+        if top.ndim != 2 or min(top.shape) < 2 or np.isposinf(top).any():
+            raise ValueError("invalid elevation grid")
+        top[np.isnan(top)] = -np.inf
         finite = np.isfinite(top)
-        self.start = np.array(self.meta["up"][0]["surface_xyz"])
-        self.goal = np.array(self.meta["down"][0]["surface_xyz"])
+        s, g = self.cell(self.start[:2]), self.cell(self.goal[:2])
+        if any(not (0 <= i < m) for c in (s, g) for i, m in zip(c, top.shape)):
+            raise Rejected("endpoint_outside_map")
+        if s == g:
+            raise Rejected("coincident_cells")
         # Cut both sides of every excessive rise/drop, even when the top
         # of the object is horizontal. Unknown cells cannot provide support.
         high = nd.maximum_filter(top, size=3)
         low = nd.minimum_filter(np.where(finite, top, np.inf), size=3)
         regions, _ = nd.label(finite & (high - low <= STEP + 1e-8))
-        s, g = self.cell(self.start[:2]), self.cell(self.goal[:2])
         if not regions[s] or regions[g] != regions[s]:
             raise Rejected("disconnected_support")
         if max(abs(top[s] - self.start[2]), abs(top[g] - self.goal[2])) > 0.01:
             raise Rejected("endpoint_surface")
         self.support = support = regions == regions[s]
-        self.distance = CELL * (
-            nd.distance_transform_edt(support) - nd.distance_transform_edt(~support)
-        )
+        # The exterior is unknown even when a caller supplies a fully dense map.
+        inside = nd.distance_transform_edt(np.pad(support, 1))[1:-1, 1:-1]
+        self.distance = CELL * (inside - nd.distance_transform_edt(~support))
         # Estimate height only from connected terrain, never across a shaft.
         weight = nd.gaussian_filter(support.astype(float), 0.18 / CELL)
         heights = np.where(support, top, 0.0)

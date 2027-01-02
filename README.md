@@ -10,6 +10,10 @@
 | [go2_control](go2_control/) | 控制接口参考源码，当前导航不启动它 |
 | [stairs-benchmark](stairs-benchmark/) | Urban Stairs v1：8 类、32 个楼梯场景，含图鉴、候选起点与资产校验 |
 
+### XYZ-Planner 独立运行
+
+[高程图接口与独立导出](XYZ-Planner/README.md#在自己的高程图上运行) 支持在进程内运行规划、滚动接续和跟踪，无需场景库。用 `python -B XYZ-Planner/test_runtime.py` 检查人工构造的平地图。实机部署说明仅适用于 SCAN。
+
 ### XYZ-Planner 仿真与 SCAN 对照
 
 XYZ-Planner 在已知地形上联合优化三维 B 样条。当前仿真采用 [Urban Stairs](stairs-benchmark/) 的完整场景和真值位姿，支持直梯、转角、坡道及固定障碍等测试。真机导航仍使用 SCAN。

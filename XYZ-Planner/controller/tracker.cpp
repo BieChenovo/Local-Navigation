@@ -1,4 +1,4 @@
-// Simulation only. No ROS transport, robot SDK or hardware command publisher.
+// In-process trajectory tracking. No ROS transport, robot SDK or hardware command publisher.
 #include "plan_manage/closed_loop_tracking.h"
 #include "time_spline.h"
 #include <vector>
@@ -7,10 +7,10 @@ namespace {
 // One time axis across SCAN subgoals. Keep lookahead, the heading latch
 // and terminal braking in trackStep, including when crossing a segment.
 struct Sequence {
-  std::vector<stair::TimeSpline> pieces;
+  std::vector<xyz::TimeSpline> pieces;
   double duration = 0;
 
-  void append(stair::TimeSpline spline) {
+  void append(xyz::TimeSpline spline) {
     duration += spline.getTimeSum();
     pieces.push_back(std::move(spline));
   }
@@ -38,7 +38,7 @@ struct Controller {
   }
 
   void append(int n, const double *q, const double *k) {
-    stair::TimeSpline curve(Eigen::Map<const Eigen::MatrixXd>(q,3,n),
+    xyz::TimeSpline curve(Eigen::Map<const Eigen::MatrixXd>(q,3,n),
                             Eigen::Map<const Eigen::VectorXd>(k,n+4),3);
     velocity.append(curve.getDerivative());
     position.append(std::move(curve));

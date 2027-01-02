@@ -10,15 +10,16 @@ from unittest.mock import patch
 import numpy as np
 from scipy.interpolate import BSpline
 
-from compare import prepare, parse_args
-from rolling import HORIZON, TRIGGER, can_splice
-from scan_limits import SPEED, ACCEL_3D
-from scan_tracking import make_tracker, ReplanFailed
-from terrain import Rejected, SCENES, Terrain
+from compare_navigation import prepare, parse_args
+from planner.rolling import HORIZON, TRIGGER, can_splice
+from planner.limits import SPEED, ACCEL_3D
+from planner.rolling import ReplanFailed
+from mapping.terrain import Rejected
+from urban_planning import SCENES, UrbanTerrain, urban_tracker
 
 
 def seed(scene, way):
-    terrain = Terrain(scene)
+    terrain = UrbanTerrain(scene)
     guide = terrain.guide()
     if way == "down":
         terrain.start, terrain.goal = terrain.goal, terrain.start
@@ -29,7 +30,7 @@ def seed(scene, way):
 
 
 def follow(plan):
-    tracker = make_tracker(plan)
+    tracker = urban_tracker(plan)
     pose = np.array(plan["start_surface"], dtype=float)
     pose[2] += 0.40
     yaw = math.radians(plan["yaw_deg"])
@@ -113,7 +114,7 @@ class RollingTests(unittest.TestCase):
 
     def test_latch_and_replacement(self):
         plan = seed("S02", "up")
-        tracker = make_tracker(plan).tracker
+        tracker = urban_tracker(plan).tracker
         pos = plan["poles"][0]
         self.assertTrue(tracker.step(pos, 0.9, 0.02).frozen)
         tracker.replace(plan["poles"], plan["knots"])
@@ -125,7 +126,7 @@ class RollingTests(unittest.TestCase):
 
     def test_measured_lag_limits_next_horizon(self):
         plan = seed("S02", "up")
-        tracker = make_tracker(plan)
+        tracker = urban_tracker(plan)
         # Feed back only half the forward displacement of the reference.
         start = tracker.curve(0)
         pos = start
@@ -141,7 +142,7 @@ class RollingTests(unittest.TestCase):
 
     def test_no_measured_progress(self):
         plan = seed("S02", "up")
-        tracker = make_tracker(plan)
+        tracker = urban_tracker(plan)
         with self.assertRaisesRegex(ReplanFailed, "expired"):
             for _ in range(math.ceil(plan["duration"] / 0.02) + 2):
                 step = tracker.step(plan["poles"][0], 0.0, 0.02)
@@ -150,8 +151,10 @@ class RollingTests(unittest.TestCase):
         self.assertFalse(tracker.report()["reference_complete"])
 
     def test_solver_failure_is_terminal(self):
-        tracker = make_tracker(seed("S02", "up"))
-        with patch("rolling.solve", side_effect=Rejected("failed extension")) as solve:
+        tracker = urban_tracker(seed("S02", "up"))
+        with patch(
+            "planner.rolling.solve", side_effect=Rejected("failed extension")
+        ) as solve:
             with self.assertRaisesRegex(ReplanFailed, "failed extension"):
                 for _ in range(400):
                     pos = (

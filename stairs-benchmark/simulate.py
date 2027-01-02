@@ -48,19 +48,16 @@ tracker = None
 urban = args.navigation_plan is not None
 rolling = False
 if urban:
-    from scan_tracking import (
-        ReplanFailed,
-        make_tracker,
-        encode_command,
-        SCALES,
-    )
+    from urban_planning import urban_tracker
+    from interfaces.isaac import encode_command, SCALES
+    from planner.rolling import ReplanFailed
 
     plan = json.loads(args.navigation_plan.read_text())
     if plan["direction"] != args.direction:
         raise ValueError("direction does not match the reference")
     if plan.get("protocol") != "urban-v1":
         raise ValueError("expected a navigation plan for Urban Stairs")
-    tracker = make_tracker(plan)
+    tracker = urban_tracker(plan)
     rolling = plan.get("planner") == "xyz-rolling"
     budget = plan["rolling"]["budget_s"] if rolling else plan["duration"]
     from urban_tracking import load_urban, outside, score_urban, spawn

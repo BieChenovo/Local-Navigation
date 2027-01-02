@@ -8,8 +8,10 @@ import unittest
 import numpy as np
 from scipy.interpolate import BSpline
 
-from scan_tracking import Tracker, encode_command
-from urban_tracking import ASSETS, load_urban, outside, spawn
+from urban_planning import ASSETS
+from controller.tracking import Tracker
+from interfaces.isaac import encode_command
+from urban_tracking import load_urban, outside, spawn
 
 
 def straight_reference(sign):

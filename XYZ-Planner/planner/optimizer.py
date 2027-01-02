@@ -9,8 +9,8 @@ from scipy.ndimage import gaussian_filter1d
 from scipy.optimize import minimize
 from scipy.sparse import csr_matrix
 
-from scan_limits import ACCEL, ACCEL_3D, REFINE_ACCEL, REFINE_SPEED, SPEED, SPEED_3D
-from terrain import BAND, BODY, CLEAR, GRADE, OFFSET, PADDING, RADIUS, interp
+from .limits import ACCEL, ACCEL_3D, REFINE_ACCEL, REFINE_SPEED, SPEED, SPEED_3D
+from mapping.terrain import BAND, BODY, CLEAR, GRADE, OFFSET, PADDING, RADIUS, interp
 
 SPACING = 0.18
 # Use SCAN's initial interval rule with the XYZ spatial sampling distance.

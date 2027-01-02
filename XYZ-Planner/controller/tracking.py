@@ -1,4 +1,4 @@
-"""Simulation adapter to SCAN's C++ tracking step. No ROS or Unitree SDK."""
+"""Python binding for SCAN's C++ tracking step. No ROS or Unitree SDK."""
 
 import ctypes as ct
 from dataclasses import dataclass
@@ -13,7 +13,7 @@ import weakref
 from xml.etree import ElementTree
 
 HERE = Path(__file__).resolve().parent
-SCAN = HERE.parent / "SCAN-Planner"
+SCAN = HERE.parents[1] / "SCAN-Planner"
 MANAGE = SCAN / "src/planner/plan_manage"
 ORDER = (
     "time_forward",
@@ -25,8 +25,6 @@ ORDER = (
     "max_vyaw",
     "finish_dist",
 )
-# go2_rl_lab 6c95d9f, tasks/mixed/env_cfg.py SingleObsCfg.velocity_commands
-SCALES = (0.5, 1.0, 1.0)
 
 
 def parameters():
@@ -76,7 +74,7 @@ def library():
                 str(eigen),
                 "-I",
                 str(MANAGE / "include"),
-                str(HERE / "scan_tracker.cpp"),
+                str(HERE / "tracker.cpp"),
                 "-o",
                 str(lib),
             ],
@@ -155,23 +153,3 @@ class Tracker:
         if state < 0 or not all(map(math.isfinite, out)):
             raise RuntimeError("invalid tracking output")
         return Step(tuple(out[:3]), out[3], tuple(out[4:]), state == 1, state == 2)
-
-
-class ReplanFailed(Exception):
-    """The local planner could not extend the tracked reference."""
-
-
-def make_tracker(plan):
-    if plan.get("planner") == "xyz-rolling":
-        directory = str(HERE.parent / "XYZ-Planner")
-        if directory not in sys.path:
-            sys.path.insert(0, directory)
-        from rolling import RollingTracker
-
-        return RollingTracker(plan, Tracker(plan))
-    return Tracker(plan)
-
-
-def encode_command(frame, command):
-    for i, (value, scale) in enumerate(zip(command, SCALES)):
-        frame[0, 6 + i] = float(value) * scale

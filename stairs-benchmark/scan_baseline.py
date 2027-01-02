@@ -10,9 +10,9 @@ import tempfile
 import numpy as np
 from scipy.interpolate import BSpline
 
-from planner import resample
-from scan_limits import LIMITS, THROUGH_SPEED
-from terrain import BODY, CELL, Rejected, interp
+from planner.optimizer import resample
+from planner.limits import LIMITS, THROUGH_SPEED
+from mapping.terrain import BODY, CELL, Rejected, interp
 
 HERE = Path(__file__).resolve().parent
 
@@ -79,7 +79,7 @@ def write_map(t, path):
 def targets(terrain, guide, lift=0.0):
     """Split the shared guide at bends and grade changes before local SCAN calls."""
     from scipy.ndimage import gaussian_filter1d
-    from terrain import CLEAR, OFFSET
+    from mapping.terrain import CLEAR, OFFSET
 
     xy = resample(guide, 0.05)
     xy[1:-1] = gaussian_filter1d(xy, 2, axis=0)[1:-1]

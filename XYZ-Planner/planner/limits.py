@@ -34,7 +34,7 @@ def read_limits(scan):
     return settings
 
 
-LIMITS = read_limits(Path(__file__).resolve().parents[1] / "SCAN-Planner")
+LIMITS = read_limits(Path(__file__).resolve().parents[2] / "SCAN-Planner")
 SPEED = LIMITS["max_vel"]
 ACCEL = LIMITS["max_acc"]
 SPEED_3D = SPEED + LIMITS["vel_tolerance"]

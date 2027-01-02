@@ -6,6 +6,8 @@ Urban Stairs v1 收录 **8 类、32 个三维楼梯场景**，用于比较机器
 
 ## XYZ 与 SCAN 闭环对照
 
+[评测入口](compare_navigation.py) 负责对照、导出和启动仿真。[Urban 适配器](urban_planning.py) 读取场景并构造高程图，[SCAN 适配器](scan_baseline.py) 调用对照规划器。两个规划器共用 [XYZ 控制器](../XYZ-Planner/controller/) 和 [策略输入转换](../XYZ-Planner/interfaces/isaac.py)。在本目录执行 `python -B -m unittest test_rolling test_xyz test_scan_tracking test_benchmark` 可检查 CPU 规划和跟踪。
+
 [实验入口和评分规则](../XYZ-Planner/README.md)使用资产原始坐标、同一策略和跟踪器。默认按[场景清单](urban/assets/catalog.json)逐一评测全部场景的上行与下行。多起点场景取每个方向的第一个候选点。可用 `--scenes L02 U02` 选择子集。连续滚动规划使用 `--planner xyz-rolling`。独立的 `benchmark.py` 保留无规划器的直梯测试。
 
 ## 场景图鉴

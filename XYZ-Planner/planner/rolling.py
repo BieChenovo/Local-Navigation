@@ -1,4 +1,4 @@
-"""Known-map, synchronous XYZ replanning for the Urban simulation only."""
+"""Synchronous rolling XYZ replanning on a supplied elevation grid."""
 
 from copy import copy
 from dataclasses import replace
@@ -7,9 +7,9 @@ from time import perf_counter
 import numpy as np
 from scipy.interpolate import BSpline
 
-import planner
-from scan_limits import LIMITS, THROUGH_SPEED, REFINE_ACCEL
-from terrain import BODY, Rejected, Terrain, interp
+from . import optimizer as planner
+from .limits import LIMITS, THROUGH_SPEED, REFINE_ACCEL
+from mapping.terrain import BODY, Rejected, interp
 
 HORIZON = 3.5  # 3D arclength along the guide, in metres
 TRIGGER = 1.0  # 3D displacement of the active reference, in metres
@@ -181,12 +181,16 @@ def prepare_first(terrain, guide):
     return [(curve.c, curve.t)], dict(converged=True), config
 
 
+class ReplanFailed(Exception):
+    """The local planner could not extend the tracked reference."""
+
+
 class RollingTracker:
-    """Replace the unused tail between policy ticks. The simulation clock
-    pauses during each solve. Never treat a local endpoint as the finish.
+    """Replace the unused tail between calls. Solves are synchronous.
+    Never treat a local endpoint as the finish.
     """
 
-    def __init__(self, plan, tracker):
+    def __init__(self, plan, tracker, terrain):
         config = plan["rolling"]
         if plan.get("scan_limits") != LIMITS or (
             config["horizon_m"],
@@ -196,9 +200,6 @@ class RollingTracker:
             config["acceleration"],
         ) != (HORIZON, TRIGGER, THROUGH_SPEED, planner.SPEED, planner.ACCEL):
             raise ValueError("rolling settings changed since preparation")
-        terrain = Terrain(plan["scene"])
-        if plan["direction"] == "down":
-            terrain.start, terrain.goal = terrain.goal, terrain.start
         self.route = Route(terrain, np.array(config["guide_xy"]))
         self.tracker = tracker
         self.params = tracker.params
@@ -251,8 +252,6 @@ class RollingTracker:
         )
 
     def step(self, xyz, yaw, dt):
-        from scan_tracking import ReplanFailed
-
         if self.failure:
             raise ReplanFailed(self.failure)
         try:

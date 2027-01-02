@@ -9,12 +9,13 @@ import unittest
 import numpy as np
 from scipy.interpolate import BSpline
 
-from compare import Tracker, prepare, write_summary, comparison, main, parse_args
-from baseline import compile_scan
-from planner import initial, objective, retime
-from scan_limits import SPEED, ACCEL, LIMITS, SPEED_3D, ACCEL_3D, REFINE_ACCEL
-from scan_tracking import parameters
-from terrain import ASSETS, Terrain, Rejected, asset
+from compare_navigation import prepare, write_summary, comparison, main, parse_args
+from scan_baseline import compile_scan
+from planner.optimizer import initial, objective, retime
+from planner.limits import SPEED, ACCEL, LIMITS, SPEED_3D, ACCEL_3D, REFINE_ACCEL
+from controller.tracking import Tracker, parameters
+from mapping.terrain import Rejected
+from urban_planning import ASSETS, UrbanTerrain, asset
 from urban_tracking import load_urban, spawn, outside, score_urban
 
 
@@ -57,9 +58,9 @@ class TestPlanner(unittest.TestCase):
 
     def test_geometry_refusals(self):
         with self.assertRaisesRegex(Rejected, "disconnected"):
-            Terrain("I01")
+            UrbanTerrain("I01")
         with self.assertRaisesRegex(Rejected, "corridor"):
-            Terrain("O01").guide()
+            UrbanTerrain("O01").guide()
         with self.assertRaisesRegex(ValueError, "unknown scene"):
             asset("absent-scene")
 
@@ -102,7 +103,7 @@ class TestPlanner(unittest.TestCase):
             self.assertEqual(summary["errors"], 0)
 
     def test_joint_gradient(self):
-        t = Terrain("O02")
+        t = UrbanTerrain("O02")
         guide = t.guide()
         q, k = initial(t, guide)
         loss = objective(t, q, k, guide)
@@ -120,7 +121,7 @@ class TestPlanner(unittest.TestCase):
 
     def test_turns_and_obstacle(self):
         for name in ["S02", "L02", "U02", "O02"]:
-            t = Terrain(name)
+            t = UrbanTerrain(name)
             guide = t.guide()
             for way in ["up", "down"]:
                 if way == "down":
@@ -168,7 +169,7 @@ class TestPlanner(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "planner"
             compile_scan(binary)
-            t = Terrain("S02")
+            t = UrbanTerrain("S02")
             plan = prepare(t, t.guide(), "up", "scan", binary, Path(tmp))
             self.assertEqual(plan["scan_limits"], LIMITS)
             self.assertGreater(plan["metrics"]["max_vxy"], 0.60)
